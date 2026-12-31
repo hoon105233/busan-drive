@@ -103,6 +103,37 @@ edges=[e for i,e in enumerate(edges) if i in keep]; A=adj(); log('edges',len(edg
 for e in edges:
     if e['dir']==-1: e['pts']=e['pts'][::-1];e['a'],e['b']=e['b'],e['a'];L=LineString(e['pts']).length;e['lv']=[(k,[L-r[1],L-r[0]]) for k,r in e['lv']];e['br']=[[L-r[1],L-r[0]] for r in e['br']];e['dir']=1
     e['pts']=list(shapely.simplify(LineString(e['pts']),.25).coords)
+def plain(e): return not any(k>0 for k,_ in e['lv']) and not e['br'] and e['cls']!='trunk'
+gone=set();A=adj()
+def rev(e): e['pts']=e['pts'][::-1];e['a'],e['b']=e['b'],e['a']
+for n in list(A):
+    I_=[j for j in A[n] if j not in gone]
+    if len(I_)!=2 or I_[0]==I_[1]: continue
+    e,f=edges[I_[0]],edges[I_[1]]
+    if not(plain(e) and plain(f)) or any(e[k]!=f[k] for k in('cls','link','name','dir')) or (e['a']==e['b']) or (f['a']==f['b']): continue
+    if e['dir']:
+        if e['b']!=n: e,f=f,e;I_=I_[::-1]
+        if e['b']!=n or f['a']!=n: continue
+    else:
+        if e['b']!=n: rev(e)
+        if f['a']!=n: rev(f)
+    if e['a']==f['b']: continue
+    e['pts']=e['pts']+f['pts'][1:];e['b']=f['b'];e['spd']=min(e['spd'],f['spd']);e['lv']=[];gone.add(I_[1])
+    A[f['b']]=[I_[0] if j==I_[1] else j for j in A[f['b']]]
+edges=[e for i,e in enumerate(edges) if i not in gone];log('merged',len(gone),'left',len(edges))
+def smooth(p,R):
+    if len(p)<3: return p
+    r=[p[0]]
+    for i in range(1,len(p)-1):
+        a,b,c=p[i-1],p[i],p[i+1];l1,l2=math.dist(a,b),math.dist(b,c)
+        if l1<.01 or l2<.01: continue
+        u=((b[0]-a[0])/l1,(b[1]-a[1])/l1);v=((c[0]-b[0])/l2,(c[1]-b[1])/l2);t=math.acos(max(-1,min(1,u[0]*v[0]+u[1]*v[1])))
+        if t<.03 or t>2.2: r.append(b);continue
+        d=min(.48*l1,.48*l2,R*math.tan(t/2));q0=(b[0]-u[0]*d,b[1]-u[1]*d);q1=(b[0]+v[0]*d,b[1]+v[1]*d);k=min(8,max(2,math.ceil(t/.07)))
+        for j in range(k+1):
+            w=j/k;r.append(((1-w)**2*q0[0]+2*w*(1-w)*b[0]+w*w*q1[0],(1-w)**2*q0[1]+2*w*(1-w)*b[1]+w*w*q1[1]))
+    r.append(p[-1]);return r
+for e in edges: e['pts']=smooth(e['pts'],{'trunk':160,'secondary':90,'tertiary':60}.get(e['cls'],16) if not e['link'] else 40)
 A=adj()
 # ---------- widths
 LW=3.2
@@ -299,7 +330,7 @@ for i,n in enumerate(jn):
 cl=C.defaultdict(set)
 for n in jn: cl[fd(n)].add(n)
 osm=[Point(P(i['geometry']['coordinates'])) for i in INF if i['properties']['class']=='traffic_signals']; ot=STRtree(osm)
-sigs=[]
+sigs=[];SL=[];XW=[];NC={}
 for e in edges: e['sig']=None
 for ns in cl.values():
     legs=[]
@@ -332,12 +363,57 @@ for ns in cl.values():
         cross_l=[m[3] for m,b in zip(legs,ax) if b!=a]
         while off<e['L'].length*.75 and off<40 and any(ln.interpolate(off).distance(m['L'])<m['w']/2+4.5 for m in cross_l): off+=1.5
         if inc:
-            ap.append((j,at_b,int(a),off))
-        e.setdefault('xw',[]).append((at_b,off))
+            rel=lambda m:(m[2]-ang-math.pi+3*math.pi)%(2*math.pi)-math.pi
+            mv=0
+            for m in legs:
+                if m[0]==j and m[1]==at_b: continue
+                if m[3]['dir'] and m[1]: continue
+                t_=rel(m); mv|=2 if abs(t_)<.7 else 4 if .7<=t_<2.6 else 1 if -2.6<t_<=-.7 else 0
+            mv=mv or 2
+            n_=e['n'];bay=0;LL_=e['L'].length
+            if mv&1 and mv&6 and not e['dir'] and not e['link'] and e['cls'] in MAIN and LL_-off>62 and e['hi']<.05: bay=1
+            nl=n_+bay;ln_=[0]*nl
+            if nl==1: ln_=[mv]
+            elif mv&2:
+                for q in range(nl): ln_[q]=2
+                if mv&1: ln_[0]=1 if bay or nl>=3 else 3
+                if mv&4: ln_[-1]|=4
+            elif mv==5:
+                for q in range(nl): ln_[q]=1 if q<(nl+1)//2 else 4
+            else: ln_=[mv]*nl
+            ap.append((j,at_b,int(a),off,mv,sum(m<<(3*q) for q,m in enumerate(ln_)),bay))
+            if bay: e.setdefault('bay',[]).append([at_b,off])
+            e.setdefault('lm',[]).append((at_b,off,ln_,bay))
+        e.setdefault('xw',[]).append((at_b,off));XW.append((len(sigs),j,int(at_b),off))
         if inc: e['sig']=(e['sig'] or [])+[(sid,int(a),off,at_b)]
-    sigs.append((cx,cz,ap))
+    for n in ns: NC[n]=len(sigs)
+    SL.append([(l[0],l[1],l[2]) for l in legs]);sigs.append((cx,cz,ap))
 used=sum(any(math.dist((s[0],s[1]),o.coords[0])<50 for s in sigs) for o in osm if DOM.contains(o))
 log('signals',len(sigs),'osm covered',used,'of',sum(DOM.contains(o) for o in osm))
+# 좌회전 대기 차로: 정지선 앞에서 길이 양쪽으로 1.5 m씩 넓어지고 중앙선이 옆으로 비켜난다
+BH=1.5
+for e in edges:
+    b_=e.get('bay');
+    if not b_: e['bay']=[];continue
+    room=e['L'].length-sum(o for _,o in b_);
+    for b in b_: k_=min(1,(room-6)/len(b_)/68); b+= [round(max(18,43*k_),1),round(25*k_,1)]
+def bayv(e,d):
+    v=0
+    for at_b,off,lb,lt in e['bay']:
+        q=e['L'].length-d if at_b else d; v=max(v,min(1,max(0,(off+lb+lt-q)/lt)))
+    return v*v*(3-2*v)
+def bays(e,d):
+    v=0;s=0
+    for at_b,off,lb,lt in e['bay']:
+        q=e['L'].length-d if at_b else d; t=min(1,max(0,(off+lb+lt-q)/lt))
+        if t>v: v=t;s=-1 if at_b else 1
+    return s*BH*v*v*(3-2*v)
+def dens(e):
+    r=set()
+    for at_b,off,lb,lt in e['bay']:
+        for q in np.linspace(off+lb,off+lb+lt,8): r.add(round(e['L'].length-q if at_b else q,2))
+    return sorted(x for x in r if 0<x<e['L'].length)
+log('bays',sum(len(e['bay']) for e in edges))
 # ---------- polygons
 def fix(g): return shapely.make_valid(g) if not g.is_valid else g
 def load(f,cond): return [fix(proj(shape(d['geometry']))) for d in rd(f) if 'Polygon' in d['geometry']['type'] and cond(d['properties'])]
@@ -358,15 +434,41 @@ def ground_runs(e):
             cur=[]
     if len(cur)>1: r.append(cur)
     return [LineString(c) for c in r if len(c)>1]
-gr=[];sw=[]
+gr=[];sw=[];swM=[]
 for e in edges:
+    for at_b,off,lb,lt in e['bay']: # 넓어진 부분
+        g_=[];LL_=e['L'].length
+        for q in [0,off+lb,*np.linspace(off+lb,off+lb+lt,8)[1:]]:
+            d_=LL_-q if at_b else q;a_=e['L'].interpolate(d_).coords[0];b0=e['L'].interpolate(max(0,d_-.5)).coords[0];b1=e['L'].interpolate(min(LL_,d_+.5)).coords[0];l_=math.dist(b0,b1);nx_,nz_=-(b1[1]-b0[1])/l_,(b1[0]-b0[0])/l_;h_=e['w']/2+BH*bayv(e,d_);g_.append(((a_[0]+nx_*h_,a_[1]+nz_*h_),(a_[0]-nx_*h_,a_[1]-nz_*h_)))
+        wd=[Polygon([p0[0],p1[0],p1[1],p0[1]]).buffer(.02) for p0,p1 in zip(g_,g_[1:]) if math.dist(p0[0],p1[0])>.05]
+        # 굽은 길에서도 맞게 촘촘히
+        gr.append(unary_union([shapely.make_valid(q) for q in wd]).union(shapely.ops.substring(e['L'],*( (LL_-off-lb,LL_) if at_b else (0,off+lb))).buffer(e['w']/2+BH,cap_style='flat')))
+        swM.append(gr[-1].buffer(3.2,join_style='mitre',cap_style='flat'))
     for ln in ([e['L']] if e['hi']<=.06 else ground_runs(e)):
         gr.append(ln.buffer(e['w']/2,cap_style='round',quad_segs=3))
-        if e['cls']!='trunk': sw.append(ln.buffer(e['w']/2+(3.2 if e['cls'] in MAIN else .9),cap_style='flat',join_style='mitre',mitre_limit=1.6))
+        if e['cls'] in MAIN and e['cls']!='trunk': swM.append(ln.buffer(e['w']/2+3.2,cap_style='flat',join_style='mitre',mitre_limit=1.6))
+        elif e['cls']!='trunk': sw.append(ln.buffer(e['w']/2+(3.2 if e['cls'] in MAIN else .9),cap_style='flat',join_style='mitre',mitre_limit=1.6))
 road=unary_union(gr).buffer(.6,quad_segs=1).buffer(-.6,quad_segs=1)
+# 교차로 모퉁이를 둥글게 깎는다
+ft=[];rt_=STRtree(list(getattr(road,'geoms',[road])))
+RP=list(getattr(road,'geoms',[road]))
+for n in A:
+    I_=[edges[j] for j in A[n]]
+    if len(I_)<3 or ny[n]>.05: continue
+    m=sum(e['cls'] in MAIN and e['cls']!='trunk' for e in I_);r_=7 if m>=3 else 5 if m else 3.5
+    if any(e['cls']=='trunk' for e in I_): r_=2.5
+    c=Point(npos[n]);R_=max(e['w'] for e in I_)*.75+r_*1.6;d_=c.buffer(R_+r_*2)
+    loc=unary_union([RP[k].intersection(d_) for k in rt_.query(d_)])
+    ft.append(loc.buffer(r_,quad_segs=5).buffer(-r_,quad_segs=5).intersection(c.buffer(R_)))
+road=unary_union([road]+[f.simplify(.08) for f in ft])
+one=[e['L'].buffer(e['w']/2,cap_style='flat') for e in edges if e['dir'] and e['cls'] in('secondary','tertiary') and not e['link'] and e['hi']<=.06]
 def noholes(g,a):
     gs=getattr(g,'geoms',[g]);return unary_union([Polygon(p.exterior,[h for h in p.interiors if Polygon(h).area>a]) for p in gs if p.geom_type=='Polygon'])
 road=noholes(road,12).simplify(.12); side=noholes(unary_union(sw),40).simplify(.2)
+sideM=noholes(unary_union(swM),40).simplify(.2)
+med=unary_union(one).buffer(5,quad_segs=2).buffer(-5,quad_segs=2).difference(road.buffer(.05)).buffer(-.35).buffer(.35,join_style='mitre')
+med=unary_union([p for p in getattr(med,'geoms',[med]) if p.area>8]).simplify(.1)
+log('median ha',med.area/1e4)
 log('road km2',road.area/1e6,'verts',shapely.get_num_coordinates(road),shapely.get_num_coordinates(side))
 # ---------- terrain
 import glob,os
@@ -451,8 +553,27 @@ def poly_layer(g,c,region):
                 add((i,j),vs,ix,c)
 lands=land.simplify(1.5)
 poly_layer(lands,0,land); poly_layer(green.intersection(lands).simplify(.6),1,DOM); poly_layer(forest.intersection(lands).simplify(1),11,DOM)
-poly_layer(sand.simplify(.5),2,DOM); poly_layer(plaza.simplify(.5),3,DOM); poly_layer(side,4,DOM); poly_layer(noholes(unary_union([road.buffer(.24,join_style='mitre').intersection(noholes(unary_union(sw),40))]),0).simplify(.12),15,DOM); poly_layer(road,5,DOM)
+poly_layer(sand.simplify(.5),2,DOM); poly_layer(plaza.simplify(.5),3,DOM); poly_layer(noholes(side.union(road),0) if 0 else side,4,DOM); poly_layer(road,5,DOM)
 log('ground polys',sum(len(t[0]) for t in tiles.values()))
+def raised():
+    walk=unary_union([sideM.difference(road)]).buffer(-.05).buffer(.05); walk=unary_union([p for p in getattr(walk,'geoms',[walk]) if p.geom_type=='Polygon' and p.area>1.5]).difference(med.buffer(.02))
+    up=unary_union([walk,med.buffer(.01)]);n=0
+    for g,inner,c in((walk,.22,19),(med,.22,16)):
+        core=g.difference(road.buffer(inner,join_style='mitre',quad_segs=2)).simplify(.03);poly_layer(g.simplify(.04),15,DOM);poly_layer(core.simplify(.08),c,DOM)
+    near=road.buffer(.12)
+    for pg in getattr(walk,'geoms',[walk]) :pass
+    WL=[]
+    for g in(walk,med):
+        for pg in getattr(g,'geoms',[g]):
+            if pg.geom_type!='Polygon': continue
+            pg=shapely.geometry.polygon.orient(pg,1)
+            for rg in [pg.exterior,*pg.interiors]:
+                c=list(LineString(rg.coords).simplify(.06).coords);WL+=[(p,q) for p,q in zip(c,c[1:]) if math.dist(p,q)>.05]
+    md=shapely.points([((p[0]+q[0])/2,(p[1]+q[1])/2) for p,q in WL]);shapely.prepare(near);ok=shapely.contains(near,md)
+    for (p,q),o in zip(WL,ok):
+        if o: WALLS.append((p,q))
+    return up
+WALLS=[]
 # marks: strips along polyline
 elev=[] # elevated marks: list of (verts(x,y,z,u,c), idx)
 def offs(p,o):
@@ -465,16 +586,18 @@ def offs(p,o):
             k=1/max(.5,(d1[0]*dx+d1[1]*dz)/l1/l)
         r.append((p[i][0]-dz/l*o*k,p[i][1]+dx/l*o*k))   # +o = right side of travel (x east,z south)
     return r
-def strip(p,o,w,c,a=0,b=0,ys=None):
+def strip(p,o,w,c,a=0,b=0,ys=None,ex=(),us=1):
     """p polyline, trimmed a from start,b from end"""
     ln=LineString(p);L_=ln.length
     if L_-a-b<2: return
     d=0;q=[];hh=[]
     cum=[0]
     for s,t in zip(p,p[1:]): cum.append(cum[-1]+math.dist(s,t))
-    ds=[a]+[x for x in cum if a+.3<x<L_-b-.3]+[L_-b]
+    ds=[a]+[x for x in sorted(cum+list(ex)) if a+.3<x<L_-b-.3]+[L_-b]
     q=[ln.interpolate(x).coords[0] for x in ds]
-    l=offs(q,o-w/2);r=offs(q,o+w/2)
+    if callable(o): O_=[o(x) for x in ds];l=[offs(q,O_[i]-w/2)[i] for i in range(len(q))];r=[offs(q,O_[i]+w/2)[i] for i in range(len(q))]
+    else: l=offs(q,o-w/2);r=offs(q,o+w/2)
+    if us!=1: ds=[x*us for x in ds]
     if ys is None:
         for i in range(len(q)-1):
             k=key((q[i][0]+q[i+1][0])/2,(q[i][1]+q[i+1][1])/2)
@@ -490,6 +613,23 @@ def cross_quad(e,at_b,off,depth,c,lo,hi):
     f=lambda q,o:(q[0]-dz*o,q[1]+dx*o)
     vs=[(*f(a,lo),0),(*f(a,hi),hi-lo),(*f(b,lo),0),(*f(b,hi),hi-lo)]
     add(key(*a),vs,[0,2,1,1,2,3],c)
+def arrow(e,at_b,d,o,m):
+    """차로 화살표. d: 화살표 꼬리 위치, o: 진행 방향 오른쪽 거리, m: 1 좌 2 직 4 우"""
+    a=e['L'].interpolate(d).coords[0];b=e['L'].interpolate(max(0,min(e['L'].length,d+(1 if at_b else -1)))).coords[0];l=math.dist(a,b)
+    if l<.5: return
+    dx,dz=(b[0]-a[0])/l,(b[1]-a[1])/l
+    def tri(P): add(key(*a),[(a[0]+dx*y-dz*(x+o),a[1]+dz*y+dx*(x+o),0) for x,y in P],[0,1,2] if len(P)==3 else [0,1,2,0,2,3],6)
+    sh=.09
+    if m==8:
+        P=[(0,0),(.75,2.5),(0,5),(-.75,2.5)];Q=[(0,.75),(.5,2.5),(0,4.25),(-.5,2.5)]
+        for i in range(4): j=(i+1)%4;tri([P[i],P[j],Q[j],Q[i]])
+        return
+    if m&2: tri([(-sh,0),(sh,0),(sh,3.4),(-sh,3.4)]);tri([(-.42,3.3),(.42,3.3),(0,5.2)])
+    for bit,s in((1,-1),(4,1)):
+        if not m&bit: continue
+        y0=1.0 if m&2 else 2.6
+        if not m&2: tri([(-sh,0),(sh,0),(sh,y0+.1),(-sh,y0+.1)])
+        tri([(-s*sh,y0-.1),(s*sh,y0-.1),(s*.55,y0+.75),(s*.55,y0+1.05)]);tri([(s*.5,y0+.35),(s*.5,y0+1.45),(s*1.15,y0+.9)])
 def trim(e,n):
     m=0
     for at_b,off in e.get('xw',[]):
@@ -511,23 +651,80 @@ for e in edges:
     lw=(w-(.8 if e['dir'] else 1.2))/(n if e['dir'] else 2*n); e['lw']=lw
     if e['link']:
         strip(e['pts'],-w/2+.35,.13,6,ta,tb,ys);strip(e['pts'],w/2-.35,.13,6,ta,tb,ys);continue
+    lm=e.get('lm',[])
     if e['dir']:
-        strip(e['pts'],-w/2+.3,.14,7,ta,tb,ys);strip(e['pts'],w/2-.3,.13,6,ta,tb,ys)
-        for k in range(1,n): strip(e['pts'],-w/2+.4+k*lw,.13,8,ta,tb,ys)
+        strip(e['pts'],-w/2+.3,.16,7,ta,tb,ys);strip(e['pts'],w/2-.3,.15,6 if e['cls']=='trunk' else 7,ta,tb,ys)
+        so=min([25+o for b_,o,_,_ in lm if b_]+[0 if not lm else 99]) if lm and ys is None else tb
+        so=max(so,tb) if lm and ys is None else tb
+        for k in range(1,n):
+            strip(e['pts'],-w/2+.4+k*lw,.13,8,ta,so,ys)
+            if so>tb+3: strip(e['pts'],-w/2+.4+k*lw,.13,6,max(ta,e['L'].length-so),tb,ys) # 정지선 앞은 실선
     else:
-        for s in(-.17,.17): strip(e['pts'],s,.13,7,ta,tb,ys)
+        ex=dens(e) if e['bay'] else ();cv=(lambda d:bays(e,d)) if e['bay'] else (lambda d:0);wv=(lambda d:BH*bayv(e,d)) if e['bay'] else (lambda d:0);V=bool(e['bay'])
+        for s in(-.17,.17): strip(e['pts'],(lambda d,s=s:cv(d)+s) if V else s,.15,7,ta,tb,ys,ex)
         for s in(-1,1):
-            strip(e['pts'],s*(w/2-.3),.13,6,ta,tb,ys)
-            for k in range(1,n): strip(e['pts'],s*(.2+k*lw),.13,8,ta,tb,ys)
+            strip(e['pts'],(lambda d,s=s:s*(w/2-.3+wv(d))) if V else s*(w/2-.3),.15,7,ta,tb,ys,ex)
+            inc=[o for b_,o,_,_ in lm if b_==(s>0)];so=(25+inc[0]) if inc and ys is None and e['L'].length>70 else 0
+            for k in range(1,n):
+                f_=(lambda d,s=s,k=k:s*(.2+k*lw+wv(d))) if V else s*(.2+k*lw)
+                x0_,x1_=(ta,max(tb,so)) if s>0 else (max(ta,so),tb)
+                strip(e['pts'],f_,.13,8,x0_,x1_,ys,ex)
+                if so: strip(e['pts'],f_,.13,6,*((max(ta,e['L'].length-so),tb) if s>0 else (ta,max(tb,e['L'].length-so))),ys,ex)
+        for at_b,off,lb,lt in e['bay']: # 대기 차로와 직진 차로 사이 실선
+            s=1 if at_b else -1;f_=lambda d,s=s:s*(.2+wv(d));LL_=e['L'].length
+            strip(e['pts'],f_,.13,6,*((LL_-off-lb-4,tb) if at_b else (ta,LL_-off-lb-4)),ys,ex)
     if ys is None:
         for at_b,off in e.get('xw',[]):
-            inc=at_b or not e['dir']
-            cross_quad(e,at_b,max(off-4.6,.5),3.4,10,-w/2+.3,w/2-.3)
+            inc=at_b or not e['dir'];b_=BH*bayv(e,e['L'].length-off if at_b else off);c_=bays(e,e['L'].length-off if at_b else off)*(1 if at_b else -1)
+            cross_quad(e,at_b,max(off-6.2,.5),4,10,-w/2+.3-b_,w/2-.3+b_)
             if inc:
-                lo,hi=(-w/2+.3,w/2-.3) if e['dir'] else (-w/2+.3,-.3)
-                cross_quad(e,at_b,off,.45,6,lo,hi)
+                # cross_quad는 교차로에서 바깥을 보는 방향이므로 들어오는 차의 오른쪽은 -쪽
+                lo,hi=(-w/2+.3,w/2-.3) if e['dir'] else (-w/2+.3-b_,-.3-c_)
+                cross_quad(e,at_b,off,.5,6,lo,hi)
+        for at_b,off,ln_,bay in lm:
+            for q,m in enumerate(ln_):
+                for back in(6,34):
+                    if off+back+7>e['L'].length*.92: continue
+                    d_=e['L'].length-off-back if at_b else off+back;b_=BH*bayv(e,d_)
+                    if bay and q==0:
+                        if bayv(e,d_)<.95: continue
+                        o=.1
+                    else: k=q-bay;o=(-w/2+.4+(k+.5)*lw) if e['dir'] else .2+(k+.5)*lw+b_
+                    arrow(e,at_b,d_,o,m)
+                # 횡단보도 예고 마름모
+                d0=off+58
+                if not(bay and q==0) and d0+6<e['L'].length*.8:
+                    d_=e['L'].length-d0 if at_b else d0;k=q-bay;o=(-w/2+.4+(k+.5)*lw) if e['dir'] else .2+(k+.5)*lw+BH*bayv(e,d_);arrow(e,at_b,d_,o,8)
 for e in edges:
     if 'lw' not in e: e['lw']=e['w']/2 if e['dir']==0 else e['w']
+# 좌회전 유도선
+ng=0
+for sid,(cx,cz,ap) in enumerate(sigs):
+    for j,at_b,ph,off,mv,lm_,bay in ap:
+        e=edges[j]
+        if not mv&1 or e['link'] or e['hi']>.06 or (lm_&7)not in(1,3): continue
+        d_=e['L'].length-off if at_b else off;a=e['L'].interpolate(d_).coords[0];b=e['L'].interpolate(d_+(-3 if at_b else 3)).coords[0];l=math.dist(a,b);dx,dz=(a[0]-b[0])/l,(a[1]-b[1])/l
+        o=.1 if bay else(-e['w']/2+.4+e['lw']/2 if e['dir'] else .2+e['lw']/2);p0=(a[0]-dz*o,a[1]+dx*o);best=None
+        for k,kb,an in SL[sid]:
+            f=edges[k]
+            if (k==j and kb==at_b) or(f['dir'] and kb) or f['link']: continue
+            t=(an-math.atan2(dz,dx)+3*math.pi)%(2*math.pi)-math.pi
+            if not -2.6<t<=-.7: continue
+            fo=next((o2 for b2,o2 in f.get('xw',[]) if b2==kb),8);fo=min(fo,f['L'].length*.8);q_=f['L'].length-fo if kb else fo;c=f['L'].interpolate(q_).coords[0];c2=f['L'].interpolate(q_+(-2 if kb else 2)).coords[0];l=math.dist(c,c2)
+            ux,uz=(c2[0]-c[0])/l,(c2[1]-c[1])/l;o2=-f['w']/2+.4+f['lw']/2 if f['dir'] else .2+f['lw']/2+BH*bayv(f,q_);sc=abs(t+math.pi/2)
+            if best is None or sc<best[0]: best=(sc,(c[0]-uz*o2,c[1]+ux*o2),(ux,uz))
+        if not best: continue
+        _,p1,u=best;l=math.dist(p0,p1)*.52
+        P_=[]
+        for t in np.linspace(0,1,15): c=((1-t)**3,3*t*(1-t)**2,3*t*t*(1-t),t**3);P_.append(tuple(c[0]*p0[i]+c[1]*(p0[i]+(dx,dz)[i]*l)+c[2]*(p1[i]-u[i]*l)+c[3]*p1[i] for i in(0,1)))
+        if any(edges[l[0]]['cls']=='secondary' for l in SL[sid]) and l>14: strip(P_,0,.5,20+ph%2,1.2,1,None)
+        strip(P_,1.5,.15,8,1.5,1,None,(),4)
+        ng+=1
+log('left guides',ng)
+RZ=raised()
+for p,q in WALLS: add(key((p[0]+q[0])/2,(p[1]+q[1])/2),[(*p,0),(*q,0)],[],17);k_=tiles[key((p[0]+q[0])/2,(p[1]+q[1])/2)];n_=len(k_[0]);add(key((p[0]+q[0])/2,(p[1]+q[1])/2),[(*p,0),(*q,0)],[-2,-1,0,0,-1,1],18)
+log('kerb walls',len(WALLS))
+log('kinds',sorted(C.Counter(v[3] for t in tiles.values() for v in t[0]).items()))
 log('marks',sum(len(t[0]) for t in tiles.values()),'elev strips',len(elev))
 # ---------- elevated structure
 EV=[];EI=[];RAIL=[]
@@ -592,9 +789,14 @@ for b in B:
     if b[2]!=4: fill(b[4],1)
 M|=np.asarray(im)
 hh=np.array([hAt(x,z) for x,z in zip(mx.ravel(),mz.ravel())]).reshape(mh,mw);M[hh>1.2]=1
-gsurf=unary_union([road,side]).buffer(1.5);M[inside(gsurf)]=0
+gsurf=unary_union([road,side,sideM]).buffer(1.5);M[inside(gsurf)]=0
 M[0,:]=M[-1,:]=1;M[:,0]=M[:,-1]=1
 log('mask blocked',M.mean())
+im=Image.new('1',(int(X1-X0)+1,int(Z1-Z0)+1),0);dr=ImageDraw.Draw(im)
+for p in sorted((p for p in getattr(RZ,'geoms',[RZ]) if p.geom_type=='Polygon'),key=lambda p:-Polygon(p.exterior).area):
+    dr.polygon([(x-X0-.5,z-Z0-.5) for x,z in p.exterior.coords],fill=1)
+    for h in p.interiors: dr.polygon([(x-X0-.5,z-Z0-.5) for x,z in h.coords],fill=0)
+RM=np.packbits(np.asarray(im));RD=im.size;log('raised mask',RD,RM.size)
 # ---------- trees & lamps
 trees=[];lamps=[];bu=STRtree([b[4] for b in B]);shapely.prepare(road);rng=np.random.default_rng(1)
 def blockd(q): return any(B[k][4].distance(q)<2 for k in bu.query(q.buffer(2)))
@@ -653,10 +855,12 @@ for b in B:
 put('bh',np.array(bh,np.float32));put('bp',np.round(np.array(bp)*8).astype(np.int16))
 sg=[];sa=[]
 for x,z,ap in sigs:
-    sg+=[x,z,len(sa)//4,len(ap)]
-    for j,at_b,ph,off in ap: sa+=[j,int(at_b),ph,off]
+    sg+=[x,z,len(sa)//8,len(ap)]
+    for j,at_b,ph,off,mv,lm_,bay in ap: sa+=[j,int(at_b),ph,off,mv,lm_,bay,0]
+put('rz',RM);put('xw',np.array([v for t in XW for v in t],np.float32));put('nc',np.array([NC.get(n,-1) for n in A],np.int32))
+put('by',np.array([v for i,e in enumerate(edges) for b in e['bay'] for v in(i,int(b[0]),b[1],b[2],b[3])],np.float32))
 put('sg',np.array(sg,np.float32));put('sa',np.array(sa,np.float32))
-man['meta']=dict(tiles=tl,names=names,hm=[round(W0,2),round(H0,2),G,nx,nz],mask=[round(X0,2),round(Z0,2),MS,mw,mh],dom=[round(v,1) for v in DOM.bounds],nodes=len(nid),wide=[round(v,1) for v in WIDE.bounds])
+man['meta']=dict(tiles=tl,names=names,hm=[round(W0,2),round(H0,2),G,nx,nz],mask=[round(X0,2),round(Z0,2),MS,mw,mh],rz=[round(X0,2),round(Z0,2),*RD],dom=[round(v,1) for v in DOM.bounds],nodes=len(nid),wide=[round(v,1) for v in WIDE.bounds])
 js=json.dumps(man,ensure_ascii=False,separators=(',',':')).encode()
 raw=struct.pack('<I',len(js))+js;raw+=b' '*((4-len(raw)%4)%4)
 out=gzip.compress(raw+bytes(bio),9);os.makedirs('game/public',exist_ok=True);open('game/public/busan.bin','wb').write(out)

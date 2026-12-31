@@ -73,10 +73,10 @@ let toastT = 0; function toast(m, bad) { if (!m) return; const t = $('#toast'); 
 function place(x, z, want, heading, y) {
   let b = null, bd = 1e9; const o = {}; for (const e of roads.edges) { if (want ? e.name !== want : e.cls > 2) continue; if (e.len < 25 || (y !== undefined && Math.abs(e.hi - y) > 6)) continue;
     for (let s = 12; s < e.len - 8; s += 8) { roads.at(e, s, o); const d = Math.hypot(o.x - x, o.z - z); for (const dir of e.dir ? [1] : [1, -1]) { const th = Math.atan2(o.dx * dir, -o.dz * dir), q = heading === undefined ? 0 : (1 - Math.cos(th - heading)) * 80; if (d + q < bd) { bd = d + q; b = { e, s, dir, th }; } } } }
-  if (!b) return false; roads.at(b.e, b.s, o); const l = roads.laneOff(b.e, b.e.lanes - 1), dx = o.dx * b.dir, dz = o.dz * b.dir; car.reset(o.x - dz * l, o.y, o.z + dx * l, b.th); car.yf = car.yb = o.y; return true;
+  if (!b) return false; roads.at(b.e, b.s, o); const l = roads.laneOff(b.e, b.e.lanes - 1), dx = o.dx * b.dir, dz = o.dz * b.dir; car.reset(o.x - dz * l, o.y, o.z + dx * l, b.th); return true;
 }
 function goSpot() { const s = SPOTS[S.spot], x = (s.at[0] - LON0) * KX, z = -(s.at[1] - LAT0) * KY; place(x, z, s.road, s.h * Math.PI / 180) || place(x, z, '', s.h * Math.PI / 180); }
-function toRoad() { const y = car.y; let best = null, bd = 1e9; const o = {}; for (const e of roads.edges) { if (e.cls > 5) continue; for (let s = 4; s < e.len; s += 10) { roads.at(e, s, o); const d = Math.hypot(o.x - car.x, o.z - car.z) + Math.abs(o.y - y) * 6 + e.cls; if (d < bd) { bd = d; best = { e, s, dir: e.dir || (o.dx * Math.sin(car.th) - o.dz * Math.cos(car.th) >= 0 ? 1 : -1) }; } } } const e = best.e; roads.at(e, best.s, o); const dx = o.dx * best.dir, dz = o.dz * best.dir, l = roads.laneOff(e, e.lanes - 1); car.reset(o.x - dz * l, o.y, o.z + dx * l, Math.atan2(dx, -dz)); car.yf = car.yb = o.y; toast('가까운 도로로 옮겼어요'); }
+function toRoad() { const y = car.y; let best = null, bd = 1e9; const o = {}; for (const e of roads.edges) { if (e.cls > 5) continue; for (let s = 4; s < e.len; s += 10) { roads.at(e, s, o); const d = Math.hypot(o.x - car.x, o.z - car.z) + Math.abs(o.y - y) * 6 + e.cls; if (d < bd) { bd = d; best = { e, s, dir: e.dir || (o.dx * Math.sin(car.th) - o.dz * Math.cos(car.th) >= 0 ? 1 : -1) }; } } } const e = best.e; roads.at(e, best.s, o); const dx = o.dx * best.dir, dz = o.dz * best.dir, l = roads.laneOff(e, e.lanes - 1); car.reset(o.x - dz * l, o.y, o.z + dx * l, Math.atan2(dx, -dz)); toast('가까운 도로로 옮겼어요'); }
 
 function start(fresh) {
   snd.init(); if (fresh) { goSpot(); car.engine = false; car.rpm = 0; car.gear = 'P'; car.cond = 100; car.odo = 0; st.score = 100; st.sig = 0; traffic.cars.forEach((c) => c.dead = true); time = 0; st.guide = 0; }
@@ -113,10 +113,11 @@ const tp = { thr: 0, brk: 0 }; for (const p of $$('.ped')) { const k = p.dataset
 
 function input(dt) {
   const has = (k) => keys.has(k), mv = (a, b, q) => a + Math.max(-q, Math.min(q, b - a)), s = Math.abs(car.v);
-  const kt = has('up') ? 1 : 0, kb = has('dn') ? 1 : 0; inp.kt = mv(inp.kt || 0, kt, dt * (kt ? 1.7 : 5)); inp.kb = mv(inp.kb || 0, kb, dt * (kb ? 2.6 : 6)); inp.thr = Math.max(inp.kt, tp.thr); inp.brk = Math.max(inp.kb, tp.brk); inp.hand = has('hand');
+  const kt = has('up') ? 1 : 0, kb = has('dn') ? 1 : 0; inp.kt = mv(inp.kt || 0, kt, dt * (kt ? (inp.kt < .4 ? 2.4 : .42) : 5)); inp.kb = mv(inp.kb || 0, kb, dt * (kb ? (inp.kb < .3 ? 3 : .75) : 6)); inp.thr = Math.max(inp.kt, tp.thr); inp.brk = Math.max(inp.kb, tp.brk); inp.hand = has('hand');
   const d = (has('rt') ? 1 : 0) - (has('lt') ? 1 : 0);
   if (tw.id !== null) { inp.steer = tw.ang / WHEEL_TURNS; } else {
-    const lim = 1 / (1 + Math.pow(s / 10, 1.7)), t = d * Math.max(.045, lim); const back = d === 0 || Math.sign(t) !== Math.sign(inp.steer); const rate = back ? Math.max(1.1, Math.abs(inp.steer) * 3) * (s < .5 && !d ? .25 : 1) : .35 + lim * .95; inp.steer = mv(inp.steer, t, rate * dt); tw.ang = inp.steer * WHEEL_TURNS; }
+    // 빠를수록 적게 꺾고, 손을 놓으면 구르는 동안에만 저절로 풀린다. 꺾는 속도도 한 번에 붙지 않는다
+    const lim = Math.min(1, (Math.atan(2.7 * 5 / Math.max(1, s * s)) + Math.min(.02, s * .001)) / .6), t = d * lim, back = d === 0 || d * inp.steer < 0, rate = back ? (d ? .95 : Math.min(.85, s * .11)) : .22 + lim * .55, e = t - inp.steer, want = Math.max(-rate, Math.min(rate, e * 6)); inp.sv = mv(inp.sv || 0, want, dt * (rate * 7 + .6)); inp.steer = Math.max(-1, Math.min(1, inp.steer + inp.sv * dt)); tw.ang = inp.steer * WHEEL_TURNS; }
   st.horn = has('horn') || (st.horn && touching); st.lookT = has('ll') ? 1.05 : has('lr') ? -1.05 : 0;
   if (st.mir >= 0) { const m = cock.mirrors[st.mir]; m.dy = Math.max(-.5, Math.min(.5, m.dy + ((has('mj') ? 1 : 0) - (has('ml') ? 1 : 0)) * dt * .25)); m.dp = Math.max(-.3, Math.min(.3, m.dp + ((has('mi') ? 1 : 0) - (has('mk') ? 1 : 0)) * dt * .2)); }
 }
@@ -127,7 +128,10 @@ function rules(dt) {
   const hx = Math.sin(car.th), hz = -Math.cos(car.th), n = roads.nearest(car.x, car.z, car.y, 1.5, hx, hz); st.road = n;
   if (!n) return; const e = n.e, k = Math.abs(car.v) * 3.6; st.spdCd -= dt; if (k > e.spd + 10) { st.spdT += dt; if (st.spdT > 2.5 && st.spdCd <= 0) { penalty(5, `과속: 제한속도 ${e.spd}`); st.spdCd = 12; } } else st.spdT = 0;
   const c = n.dx * hx + n.dz * hz, dir = c >= 0 ? 1 : -1; let cur = null; for (const a of e.sig) if (a.dir === dir && Math.abs(c) > .7) { const rem = (dir > 0 ? e.len - n.s : n.s) - a.off - 2.2; cur = { a, rem }; }
-  if (cur && prevSig && prevSig.a === cur.a && prevSig.rem > 0 && cur.rem <= 0 && car.v > 1 && sigState(cur.a, time) === 0) penalty(10, '신호 위반'); prevSig = cur;
+  if (Math.abs(car.v) < .8) st.halt = time; st.next = cur && cur.rem > -2 && cur.rem < 150 ? cur : null;
+  // 정지선을 넘을 때의 신호를 기억했다가, 어느 쪽으로 도는지 보고 위반을 가린다
+  if (cur && prevSig && prevSig.a === cur.a && prevSig.rem > 0 && cur.rem <= 0 && car.v > .5) { const q = sigState(cur.a, time, {}); st.cross = { a: cur.a, s: q.s, l: q.l, th: car.th, d: car.odo, halt: time - (st.halt ?? -9) < 6 }; } prevSig = cur;
+  if (st.cross) { const k = st.cross; let t = car.th - k.th; t = Math.atan2(Math.sin(t), Math.cos(t)); const go = car.odo - k.d; let bad = ''; if (t > .6) { if (!k.s && k.l !== 2 && !k.halt) bad = '빨간불 우회전은 멈췄다가 가야 해요'; st.cross = null; } else if (t < -.6) { if (!(k.l || k.a.perm && k.s)) bad = k.s ? '좌회전 신호가 아니에요' : '신호 위반'; st.cross = null; } else if (go > 24) { if (!k.s && (k.a.mv & 2)) bad = '신호 위반'; st.cross = null; } if (bad) penalty(10, bad); }
   if (e.dir && Math.abs(car.v) > 4 && c * Math.sign(car.v) < -.7 && Math.abs(n.lat) < e.w / 2) { st.wrong = (st.wrong || 0) + dt; if (st.wrong > 2.5) { st.wrong = -8; penalty(10, '역주행이에요'); } } else if (st.wrong > 0) st.wrong = 0;
 }
 function guide() {
@@ -138,12 +142,14 @@ function guide() {
 const eye = new THREE.Vector3(), tmp = new THREE.Vector3(), chase = { x: 0, y: 0, z: 0, th: 0, on: false };
 function camera(dt) {
   if (!drag) { st.lk = (st.lk ?? 0) + (st.lookT - (st.lk ?? 0)) * Math.min(1, dt * 9); if (Math.abs(car.v) > 3) { st.look *= 1 - Math.min(1, dt * 1.5); st.pitch *= 1 - Math.min(1, dt * 1.5); } }
-  const lk = st.look + (st.lk || 0);
+  // 운전자는 도는 쪽을 먼저 본다. 가속·회전하면 머리도 조금 밀린다
+  const tl = S.view === 'cockpit' && car.u > .5 ? -Math.sign(car.steer) * Math.min(.42, Math.max(0, Math.abs(car.steer) - .12) * .75) : 0; st.auto = (st.auto || 0) + (tl - (st.auto || 0)) * Math.min(1, dt * 2.2); const hl = Math.max(-5, Math.min(5, car.lat)), ha = Math.max(-7, Math.min(4, car.ax)), hk = Math.min(1, dt * 5); st.hx = (st.hx || 0) + (-hl * .007 - (st.hx || 0)) * hk; st.hz = (st.hz || 0) + (ha * .009 - (st.hz || 0)) * hk;
+  const lk = st.look + (st.lk || 0) + st.auto;
   if (S.view === 'chase') {
-    let d = car.th - chase.th; d = Math.atan2(Math.sin(d), Math.cos(d)); chase.th += chase.on ? d * Math.min(1, dt * 4.5) : d; chase.on = true; const a = chase.th - lk * 1.2, R = 6.4 + Math.abs(car.v) * .035, h = 2.5 - st.pitch * 5; cam.position.set(car.x - Math.sin(a) * R, Math.max(car.y + h, .5), car.z + Math.cos(a) * R); cam.lookAt(car.x + Math.sin(a) * 2, car.y + 1.15, car.z - Math.cos(a) * 2); cam.updateMatrixWorld(); return;
+    let d = car.th - chase.th; d = Math.atan2(Math.sin(d), Math.cos(d)); chase.th += chase.on ? d * Math.min(1, dt * 3.2) : d; chase.on = true; const a = chase.th - lk * 1.2, R = 6.4 + Math.abs(car.v) * .035, h = 2.5 - st.pitch * 5; cam.position.set(car.x - Math.sin(a) * R, Math.max(car.y + h, .5), car.z + Math.cos(a) * R); cam.lookAt(car.x + Math.sin(a) * 2, car.y + 1.15, car.z - Math.cos(a) * 2); cam.updateMatrixWorld(); return;
   }
   chase.on = false; frame.position.set(car.x, car.y, car.z); frame.rotation.set(car.pitch, -car.th, -car.roll); frame.updateMatrixWorld();
-  if (S.view === 'hood') eye.set(0, 1.08, -1.2); else eye.set(-.37 - Math.sin(lk) * .05, 1.235, .06 + Math.max(-.03, Math.min(.03, car.ax * .004)));
+  if (S.view === 'hood') eye.set(0, 1.08, -1.2); else eye.set(-.37 - Math.sin(lk) * .05 + st.hx, 1.235, .06 + st.hz);
   cock.cam.position.copy(eye); cock.cam.rotation.set(st.pitch - .07, lk, 0, 'YXZ'); cock.cam.updateMatrixWorld(); cam.matrixWorld.multiplyMatrices(frame.matrixWorld, cock.cam.matrixWorld); cam.matrixWorld.decompose(cam.position, cam.quaternion, tmp);
 }
 
@@ -155,7 +161,7 @@ function tick(now) {
   U.uTime.value += dt;
   if (mode === 'drive') {
     time += dt; input(dt); const n = Math.max(1, Math.ceil(dt / .0125)); let hit = 0; for (let i = 0; i < n; i++) { car.step(dt / n, inp, S.damage); hit = Math.max(hit, car.hit); }
-    traffic.update(dt, time, car, model); const c = traffic.collide(car); if (c) { car.x += c.nx * c.pen; car.z += c.nz * c.pen; const s = roads.surface(car.x, car.z, car.y); if (!s.ok) { car.x -= c.nx * c.pen; car.z -= c.nz * c.pen; } if (c.rel > .5) { hit = Math.max(hit, c.rel); car.v *= .45; c.c.v *= .5; if (S.damage && c.rel > 2.5) { car.cond = Math.max(0, car.cond - c.rel * 1.6); if (!car.cond) car.engine = false; } } }
+    traffic.update(dt, time, car, model); const c = traffic.collide(car); if (c) { car.x += c.nx * c.pen; car.z += c.nz * c.pen; const s = roads.surface(car.x, car.z, car.y); if (!s.ok) { car.x -= c.nx * c.pen; car.z -= c.nz * c.pen; } const rel = car.knock(c.nx, c.nz, c.ov, c.arm); if (rel > .3) { hit = Math.max(hit, rel); c.c.v = Math.max(0, c.c.v - rel * .5); c.c.a = 0; if (S.damage && rel > 2.5) { car.cond = Math.max(0, car.cond - rel * 1.6); if (!car.cond) car.engine = false; } } }
     st.hitCd -= dt; if (hit > 2.5 && st.hitCd <= 0) { st.hitCd = 1.5; snd.tick(60, .6, .25); if (S.rules) penalty(5, '충돌'); } if (S.damage && car.cond <= 0 && !st.dead) { st.dead = true; toast('차가 고장 났어요. 메뉴에서 새로 출발하세요', true); } if (car.cond > 0) st.dead = false;
     rules(dt); const b = (time * 1.45 % 1) < .5; if (st.sig && b !== st.blinkOn) snd.tick(b ? 1500 : 1100, .05, .02); st.blinkOn = b; st.blinkL = st.sig < 0 && b; st.blinkR = st.sig > 0 && b;
     if (st.sig) { if (inp.steer * st.sig > .12) st.turned = 1; else if (st.turned && Math.abs(inp.steer) < .03) { st.sig = 0; st.turned = 0; } }
@@ -199,7 +205,7 @@ function ui() {
   try {
     D = await loadData('busan.bin?v=' + BUILD, (p) => $('#bar').style.width = p * 90 + '%'); roads = new Roads(D); W = buildWorld(D, roads, scene); car = new Car(roads); model = new CarModel(scene, S.color); cock = new Cockpit(gauge, $('#map')); traffic = new Traffic(roads, scene); map = new MiniMap(roads, D.meta.dom, $('#map'));
     if (document.fonts) await Promise.race([Promise.all([document.fonts.load('78px DSEG', '8'), document.fonts.load('30px DoHyeonS', '부'), document.fonts.load('500 20px PlexKR', '부')]), new Promise((f) => setTimeout(f, 2500))]).catch(() => { });
-    goSpot(); mode = 'menu'; apply(); $('#bar').style.width = 0; $('#startt').textContent = '출발하기'; $('#start').disabled = false; window.__g = { get car() { return car; }, S, st, inp, roads, traffic, r, pf, place, get time() { return time; }, cam, cock, W, scene, act, U };
+    goSpot(); mode = 'menu'; apply(); $('#bar').style.width = 0; $('#startt').textContent = '출발하기'; $('#start').disabled = false; window.__g = { get car() { return car; }, S, st, inp, roads, traffic, r, pf, place, get time() { return time; }, cam, cock, W, scene, act, U, sig: (a, t) => sigState(a, t, {}) };
   } catch (e) { console.error(e); $('#err').textContent = '맵을 불러오지 못했어요. 새로고침해 주세요. ' + (e.message || ''); }
 })();
 requestAnimationFrame(tick);

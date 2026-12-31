@@ -1,79 +1,10 @@
 import * as THREE from 'three';
 import { Boxes, objMat, glowMat, U } from './world.js';
 
-const RATIO = [3.6, 2.1, 1.42, 1.03, .78, .63], FINAL = 4.0, WR = .32, MASS = 1420, WB = 2.7, REAR = 1.32; // REAR: 차 중심에서 뒷바퀴 축까지
+import { Car } from './phys.js';
+export { Car };
+const WR = .32;
 export const WHEEL_TURNS = 450; // 핸들 최대 회전각(도)
-
-/** 승용차 물리: 자전거 모델 + 자동 6단 */
-export class Car {
-  constructor(roads) { this.roads = roads; this.reset(0, 0, 0, 0); this.engine = false; this.gear = 'P'; this.cond = 100; this.odo = 0; }
-  reset(x, y, z, th) { Object.assign(this, { x, y, z, th, v: 0, steer: 0, rpm: 0, g: 0, pitch: 0, pv: 0, roll: 0, ax: 0, shiftT: 0, lat: 0, road: null, hit: 0, thr: 0, brk: 0 }); }
-  start(brake) {
-    if (this.engine) { this.engine = false; return '시동을 껐어요'; }
-    if (this.gear !== 'P' && this.gear !== 'N') return '기어를 P에 두고 시동을 거세요';
-    if (this.cond <= 0) return '차가 고장 났어요. 메뉴에서 수리하세요';
-    this.engine = true; this.rpm = 1500; return '';
-  }
-  setGear(g, brake) {
-    if (g === this.gear) return '';
-    if (this.gear === 'P' && brake < .2) return '브레이크를 밟은 채로 기어를 바꾸세요';
-    if ((g === 'P' || g === 'R' && this.v > 1 || g === 'D' && this.v < -1) && Math.abs(this.v) > 1) return '차를 멈춘 뒤에 바꾸세요';
-    this.gear = g; this.g = 0; return '';
-  }
-  step(dt, inp, dmgOn) {
-    const thr = this.engine ? inp.thr : 0, brk = inp.brk; this.thr = thr; this.brk = brk;
-    this.steer = inp.steer; // -1..1
-    const max = .6, d = this.steer * max; let v = this.v; const s = Math.abs(v);
-    let F = 0; const drive = this.gear === 'D' || this.gear === 'R', ratio = this.gear === 'R' ? 3.4 : RATIO[this.g];
-    const wr = s / WR * ratio * FINAL * 9.55;
-    if (this.engine) {
-      const free = 780 + thr * 4200, tgt = drive ? Math.max(780 + thr * 1500 * Math.max(0, 1 - s / 6), wr) : free;
-      this.rpm += (tgt - this.rpm) * Math.min(1, dt * (drive ? 9 : 4));
-      if (drive) {
-        const r = this.rpm / 1000, tq = Math.max(0, 60 + 78 * r - 10.5 * r * r - .35 * r * r * r) * (this.cond > 30 ? 1 : .55) * (this.shiftT > 0 ? .25 : 1);
-        F = this.rpm < 6300 ? thr * tq * ratio * FINAL / WR * .9 : 0;
-        F = Math.min(F, 6800); if (thr < .05) F = s < 1.9 ? 900 * (1 - brk * 1.0) : -Math.min(900, 160 * ratio); // 크리프 / 엔진 브레이크
-        if (this.gear === 'R') { F = s > 9 && F > 0 ? 0 : F; F = -F; if (thr < .05 && s >= 1.9) F = 400; }
-        if (this.gear === 'D') { // 자동 변속
-          this.shiftT -= dt; const up = 1900 + thr * 3500, dn = 1150 + thr * 1500;
-          if (this.shiftT <= -.35) { if (this.rpm > up && this.g < 5 && wr > up * .92) { this.g++; this.shiftT = .28; } else if (this.g > 0 && wr < dn && s / WR * RATIO[this.g - 1] * FINAL * 9.55 < up * .93) { this.g--; this.shiftT = .2; } }
-        }
-      }
-    } else this.rpm += (0 - this.rpm) * Math.min(1, dt * 5);
-    // 저항·제동·경사
-    F -= .43 * v * s + Math.sign(v) * 190 * Math.min(1, s * 2);
-    const slope = Math.atan2((this.yf ?? 0) - (this.yb ?? 0), 3.4); F -= MASS * 9.81 * Math.sin(slope);
-    let B = brk * 12500 + (inp.hand ? 6500 : 0); if (this.gear === 'P') B += 16000;
-    if (!this.surf?.road) { if (s > 1) B += 1300; }
-    let a = F / MASS; const db = B / MASS * dt; v += a * dt; if (Math.abs(v) <= db) v = 0; else v -= Math.sign(v) * db;
-    this.ax += ((v - this.v) / dt - this.ax) * Math.min(1, dt * 8);
-    // 조향
-    const lim = inp.hand ? 5 : 8.2; let yaw = v * Math.tan(d) / WB; const al = Math.abs(yaw * v); this.slip = al > lim ? al / lim - 1 : 0; if (al > lim) { yaw *= lim / al; v -= Math.sign(v) * Math.min(2.5, this.slip * 4) * dt; }
-    this.lat += (yaw * v - this.lat) * Math.min(1, dt * 6); this.v = v; this.yaw = yaw;
-    // 뒷바퀴 축은 차가 향한 쪽으로만 구르고, 앞머리가 앞바퀴 방향으로 돌아 나간다
-    const s0 = Math.sin(this.th), c0 = -Math.cos(this.th), th = this.th + yaw * dt, sn = Math.sin(th), cs = -Math.cos(th), sm = Math.sin(this.th + yaw * dt / 2), cm = -Math.cos(this.th + yaw * dt / 2);
-    const x = this.x - s0 * REAR + sm * v * dt + sn * REAR, z = this.z - c0 * REAR + cm * v * dt + cs * REAR; this.spin = (this.spin || 0) + v * dt / WR; this.wa = d;
-    // 바닥: 앞뒤 두 점
-    const R = this.roads, f = R.surface(x + sn * 1.7, z + cs * 1.7, this.yf ?? this.y, sn, cs), b = R.surface(x - sn * 1.7, z - cs * 1.7, this.yb ?? this.y, sn, cs); this.hit = 0;
-    if (f.ok && b.ok) { this.x = x; this.z = z; this.th = th; this.odo += Math.abs(v) * dt; this.surf = f.road ? f : b; this.yf = f.h; this.yb = b.h; }
-    else {
-      const w = f.ok ? b : f; const imp = Math.abs(v); const rl = w.rail;
-      if (rl && rl.over < 3) { // 난간: 안쪽으로 밀고 방향을 맞춘다
-        const sd = Math.sign(rl.lat), c = sn * rl.dx + cs * rl.dz, along = c >= 0 ? 1 : -1; const push = Math.min(.25, Math.max(.04, rl.over + .05));
-        this.x -= -rl.dz * sd * push; this.z -= rl.dx * sd * push; const ta = Math.atan2(rl.dx * along, -rl.dz * along); let da = ta - this.th; da = Math.atan2(Math.sin(da), Math.cos(da)); this.th += da * Math.min(1, dt * 6);
-        const q = Math.abs(Math.sin(da)); this.hit = imp * q; this.v = v * (1 - Math.min(.9, q * dt * 14 + dt * .8));
-        const nx = this.x + rl.dx * along * v * Math.abs(c) * dt, nz = this.z + rl.dz * along * v * Math.abs(c) * dt; this.x = nx; this.z = nz;
-        const h = R.surface(this.x, this.z, this.y, sn, cs); if (h.ok) { this.yf = h.h + (this.yf - this.yb) / 2; this.yb = h.h - (this.yf - h.h); }
-      } else { this.hit = imp; this.v = -v * .25; const back = R.surface(this.x - sn * Math.sign(v) * .3, this.z - cs * Math.sign(v) * .3, this.y); if (back.ok) { this.x -= sn * Math.sign(v) * .06; this.z -= cs * Math.sign(v) * .06; } if (Math.abs(this.v) < .3) this.v = 0; }
-    }
-    if (dmgOn && this.hit > 2.5) { this.cond = Math.max(0, this.cond - (this.hit - 2) * 1.6); if (this.cond <= 0) this.engine = false; }
-    // 서스펜션: 임계 감쇠 스프링으로 높이와 기울기를 따라간다
-    const ty = ((this.yf ?? 0) + (this.yb ?? 0)) / 2, tp = Math.atan2((this.yf ?? 0) - (this.yb ?? 0), 3.4) + Math.max(-.022, Math.min(.022, this.ax * .0028));
-    const vy = this.v * Math.sin(this.pitch); this.y += vy * dt; this.y += (ty - this.y) * (1 - Math.exp(-dt * 16));
-    const w = 11; this.pv += ((tp - this.pitch) * w * w - 2 * w * this.pv) * dt; this.pitch += this.pv * dt;
-    this.roll += (Math.max(-.05, Math.min(.05, this.lat * .006)) - this.roll) * Math.min(1, dt * 6);
-  }
-}
 
 /** 옆모습 윤곽을 밀어낸 로우폴리 차체 */
 export function carBody(paint, wheels = true) {
@@ -101,8 +32,8 @@ export function carBody(paint, wheels = true) {
   if (wheels) for (const x of [-.79, .79]) for (const z of [-1.38, 1.32]) wheel(glass, x, .32, z);
   return { body: body.geo(), glass: glass.geo() };
 }
-function wheel(b, x, y, z) {
-  const T = (dx = 0) => new THREE.Matrix4().makeTranslation(x + dx, y, z); b.add(new THREE.CylinderGeometry(.32, .32, .21, 16).rotateZ(Math.PI / 2), T(), '#17181b'); b.add(new THREE.CylinderGeometry(.21, .21, .216, 14).rotateZ(Math.PI / 2), T(), '#7d848b');
+export function wheel(b, x, y, z, n = 16) {
+  const T = (dx = 0) => new THREE.Matrix4().makeTranslation(x + dx, y, z); b.add(new THREE.CylinderGeometry(.32, .32, .21, n).rotateZ(Math.PI / 2), T(), '#17181b'); b.add(new THREE.CylinderGeometry(.21, .21, .216, n).rotateZ(Math.PI / 2), T(), '#7d848b');
   for (let i = 0; i < 5; i++) b.add(new THREE.BoxGeometry(.222, .19, .055), T().multiply(new THREE.Matrix4().makeRotationX(i * Math.PI * .4)).multiply(new THREE.Matrix4().makeTranslation(0, .1, 0)), '#c9ced3'); return b;
 }
 export function carLights() {
@@ -122,7 +53,7 @@ export class CarModel {
   }
   setColor(c) { this.body.setColorAt(0, new THREE.Color(c)); this.body.instanceColor.needsUpdate = true; }
   update(car, st) {
-    const g = this.group; g.position.set(car.x, car.y, car.z); g.rotation.set(car.pitch, -car.th, -car.roll); this.wheels.forEach(([h, w], i) => { if (i < 2) h.rotation.y = -(car.wa || 0); w.rotation.x = -(car.spin || 0) % (Math.PI * 2); }); this.head.visible = st.lights; this.bl[0].visible = st.blinkL; this.bl[1].visible = st.blinkR;
+    const g = this.group; g.position.set(car.x, car.y, car.z); g.rotation.set(car.pitch, -car.th, -car.roll); this.wheels.forEach(([h, w], i) => { if (i < 2) h.rotation.y = -(car.wa || 0); h.position.y = .32 + Math.max(-.08, Math.min(.08, car.wy[i])); w.rotation.x = -(car.spin || 0) % (Math.PI * 2); }); this.head.visible = st.lights; this.bl[0].visible = st.blinkL; this.bl[1].visible = st.blinkR;
     this.tail.setColorAt(0, TC.set(car.brk > .05 ? '#ffffff' : st.lights ? '#b0b0b0' : '#5a5a5a')); this.tail.instanceColor.needsUpdate = true;
   }
 }

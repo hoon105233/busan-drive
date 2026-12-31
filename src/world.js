@@ -1,6 +1,6 @@
 import './three-setup.js';
 import * as THREE from 'three';
-import { sigState } from './data.js';
+import { sigState, walkState } from './data.js';
 
 const C = (h) => new THREE.Color(h);
 export const TIMES = {
@@ -84,19 +84,20 @@ function addShadow(scene, W, m, far) {
 }
 
 const GROUND_FS = `
-uniform vec3 uPal[16]; varying vec2 vU; varying float vK; varying vec3 vW;
+uniform vec3 uPal[22]; varying vec2 vU; varying float vK; varying vec3 vW;
 void main(){ int k=int(vK+.5); float u=vU.x;
  if(k==8 && mod(u,8.)>3.2) discard;
  if(k==10 && mod(u,1.)>.5) discard;
- vec3 c=uPal[k];
+ if(k>16&&k<19&&!gl_FrontFacing) discard;
+ vec3 c=uPal[k]; if(k>19&&mod(u,6.)<.9) c=vec3(.92);
  vec3 n=vec3(0.,1.,0.); if(k==13) n=vec3(.3,.3,.3); if(k==14) n=vec3(0.,-1.,0.);
  float g=fract(sin(dot(floor(vW.xz*1.5),vec2(12.98,78.23)))*43758.5); float near=1.-smoothstep(20.,90.,distance(vW,cameraPosition));
- if(k<4||k==5||k==11) c*=1.-.07*g*near; if(k==4){ vec2 q=abs(fract(vW.xz/1.2)-.5); c*=1.-.13*step(.46,max(q.x,q.y))*(1.-smoothstep(10.,45.,distance(vW,cameraPosition))); }
+ if(k<4||k==5||k==11||k==16) c*=1.-.07*g*near; if(k==4||k==19){ vec2 q=abs(fract(vW.xz/1.2)-.5); c*=1.-.13*step(.46,max(q.x,q.y))*(1.-smoothstep(10.,45.,distance(vW,cameraPosition))); }
  vec3 o=lit(c,n);
- o+=c*uNight*vec3(.30,.22,.13)*(k==5||k==4||k==15||k==6||k==7||k==8||k==10?1.:.25);
+ o+=c*uNight*vec3(.30,.22,.13)*(k==5||k==4||k>14||k==6||k==7||k==8||k==10?1.:.25);
  o+=c*vec3(1.35,1.25,1.05)*beam(vW)*(.12+uNight*.75)*(k>11&&k<15?.3:1.);
  gl_FragColor=vec4(fogit(o,vW),1.); }`;
-const PAL = ['#a2a78f', '#7fa468', '#e6d3a0', '#b9b2a6', '#c0bab0', '#4d5057', '#eef0ee', '#f2b632', '#eef0ee', '#4a86a8', '#eef0ee', '#5f8a55', '#c7ccd0', '#a4a8ac', '#6d7278', '#d9d6ce'].map(C);
+const PAL = ['#a2a78f', '#7fa468', '#e6d3a0', '#b9b2a6', '#aeaaa1', '#3b3d42', '#eef0ee', '#f2b632', '#eef0ee', '#4a86a8', '#eef0ee', '#5f8a55', '#c7ccd0', '#a4a8ac', '#6d7278', '#d9d6ce', '#6f9a58', '#a9a69d', '#a9a69d', '#bdbab2', '#d9637e', '#1f9a63'].map(C);
 
 export function buildWorld(D, roads, scene) {
   const W = { tiles: [], chunks: [], shadows: [] }, M = D.meta;
@@ -119,7 +120,7 @@ export function buildWorld(D, roads, scene) {
   // 땅·도로·차선: 한 타일 = 그리기 한 번 (순서대로 덧칠)
   const pal = { uPal: { value: PAL } };
   // 땅은 깊이를 남겨 바다·하늘이 가려진 곳을 다시 칠하지 않게 하고, 그 위 도로·차선은 덧칠만 한다
-  const GV = `attribute vec4 a; varying vec2 vU; varying float vK; varying vec3 vW; void main(){ vec4 p=modelMatrix*vec4(a.x/80.,0.,a.y/80.,1.); vW=p.xyz; vU=vec2(a.z/50.,0.); vK=a.w; gl_Position=projectionMatrix*viewMatrix*p; }`;
+  const GV = `attribute vec4 a; varying vec2 vU; varying float vK; varying vec3 vW; void main(){ vec4 p=modelMatrix*vec4(a.x/80.,a.w>14.5&&a.w<19.5&&a.w!=17.?.14:0.,a.y/80.,1.); vW=p.xyz; vU=vec2(a.z/50.,0.); vK=a.w; gl_Position=projectionMatrix*viewMatrix*p; }`;
   const base = mat(GV, GROUND_FS, { uniforms: pal, side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: 2, polygonOffsetUnits: 16 }), over = mat(GV, GROUND_FS, { uniforms: pal, side: THREE.DoubleSide, depthWrite: false });
   const big = new Map(); // 땅 면은 가벼우니 2.5km 묶음으로 합쳐 그리기 횟수를 줄인다
   for (const [x, z, vo, vn, io, ino] of M.tiles) {
@@ -229,23 +230,43 @@ function buildBridge(D, roads, scene, st, W) {
   W.bridge = { c: ctr[1].clone().lerp(ctr[2], .5), ax, rt };
 }
 
-/* 한국식 가로형 4구 신호등 */
+/* 한국식 신호등: 교차로 건너편 가로형(적·황·←·녹)과 정지선 옆 세로형 보조등, 보행 신호등 */
 function buildSignals(roads, scene, st, W) {
-  const o = {}, heads = [];
-  for (const s of roads.signals) for (const a of s.ap) {
-    const e = a.e, sEnd = a.dir > 0 ? e.len - a.off : a.off; roads.at(e, sEnd, o); const dx = o.dx * a.dir, dz = o.dz * a.dir;
-    let f = a.off * 2 + 3, r = e.dir ? e.w / 2 + 1.2 : e.w / 2 + 1.2, x, z; const cx = o.x, cz = o.z;
-    for (let k = 0; k < 9; k++) { x = cx + dx * f - dz * r; z = cz + dz * f + dx * r; let on = false; roads.each(x, z, (g, _s, lat, h) => { if (h < 1 && Math.abs(lat) < g.w / 2 + .3) on = true; }); if (!on) break; if (k % 3 === 2) f += 3; else r += 1.5; }
-    const arm = r - (e.dir ? 0 : e.w / 4), ry = Math.atan2(-dx, -dz); // 정면(-z)이 진행 방향
-    st.box(x, 3.1, z, .22, 6.2, .22, '#8d949b'); st.box(x + dz * arm / 2, 6, z - dx * arm / 2, arm, .14, .14, '#8d949b', ry);
-    const hx = x + dz * arm, hz = z - dx * arm; st.box(hx, 5.95, hz, 1.75, .5, .28, '#14181d', ry); st.box(hx + dx * .16, 5.95, hz + dz * .16, 1.95, .7, .03, '#0d1013', ry);
-    heads.push({ a, x: hx - dx * .16, z: hz - dz * .16, rx: -dz, rz: dx, ry, st: -1 });
+  const o = {}, heads = [], PO = '#8b9197', BK = '#15181b', signs = [], L = [], A = [], walk = [];
+  const clear = (x, z) => { let on = false; roads.each(x, z, (g, s, lat, h, dx, dz, ov) => { if (h < 1 && ov < .5 && Math.abs(lat) < g.w / 2 + 1.5 * roads.bayAt(g, s) + .5) on = true; }); return !on; };
+  /** 등 하나: 가운데(x,y,z), 오른쪽(rx,rz), 보는 쪽 */
+  const head = (a, x, y, z, dx, dz, vert) => {
+    const rx = -dz, rz = dx, ry = Math.atan2(-dx, -dz), four = a.four, n = four ? 4 : 3, ks = four ? ['r', 'y', 'l', 'g'] : ['r', 'y', 'g'], P = vert ? .36 : .46, R = vert ? .13 : .17, W2 = n * P + .1, ids = {};
+    if (vert) st.box(x, y, z, .42, W2, .2, BK, ry); else { st.box(x, y, z, W2, .5, .22, BK, ry); st.box(x + dx * .13, y, z + dz * .13, W2 + .24, .74, .03, '#0c0e10', ry); }
+    ks.forEach((k, i) => { const q = (i - (n - 1) / 2) * P, px = x + (vert ? 0 : rx * q) - dx * .125, pz = z + (vert ? 0 : rz * q) - dz * .125, py = y - (vert ? q : 0); st.box(px - dx * .13, py + R + .015, pz - dz * .13, R * 1.9, .02, .26, BK, ry); const T = k === 'l' ? A : L; ids[k] = T.length; T.push([px, py, pz, ry, R]); }); heads.push({ a, ids, st: '' });
+  };
+  for (const s of roads.signals) {
+    for (const a of s.ap) {
+      const e = a.e, sEnd = a.dir > 0 ? e.len - a.off : a.off; roads.at(e, sEnd, o); const dx = o.dx * a.dir, dz = o.dz * a.dir, cx = o.x, cz = o.z, bay = a.bay ? 1.5 : 0; a.four = !!(a.mv & 1) && !a.perm;
+      const n = a.lanes.length, lo = roads.laneOff(e, a.bay ? -1 : 0, sEnd), hi = roads.laneOff(e, e.lanes - 1, sEnd); let r = e.w / 2 + bay + 1.1, f, x, z; const far = a.rt[2];
+      if (far) { roads.at(far.e, far.dir > 0 ? far.s0 : far.e.len - far.s0, o); f = (o.x - cx) * dx + (o.z - cz) * dz + 1.5; const q = -(o.x - cx) * dz + (o.z - cz) * dx; r = Math.max(hi + 2, q + far.e.w / 2 + 1.5 * roads.bayAt(far.e, far.dir > 0 ? far.s0 : far.e.len - far.s0) + 1.1); } else f = a.off * 2 + 3;
+      for (let k = 0; k < 14; k++) { x = cx + dx * f - dz * r; z = cz + dz * f + dx * r; if (clear(x, z)) break; if (k % 3 === 2) f += 2.5; else r += 1.2; }
+      const ry = Math.atan2(-dx, -dz), H = 5.7, tip = Math.min(r - 1.2, n > 2 ? lo + 1 : lo - .2), arm = r - tip; st.box(x, 3.3, z, .24, 6.6, .24, PO); st.box(x + dz * arm / 2, H + .42, z - dx * arm / 2, arm, .13, .13, PO, ry); st.box(x + dz * 1.2, H + .75, z - dx * 1.2, 2.5, .06, .06, PO, ry, 0, -.28);
+      const at = (l) => [x + dz * (r - l), H, z - dx * (r - l)], hs = n > 2 && hi - lo > 5 ? [lo + 1.1, hi - .3] : [(lo + hi) / 2]; for (const l of hs) { const [hx, hy, hz] = at(Math.min(l, r - 1.4)); head(a, hx, hy, hz, dx, dz, false); }
+      if (a.perm) { const [hx, hy, hz] = at(Math.min(hs[0] + 1.35, r - .8)); signs.push([hx - dx * .1, hy, hz - dz * .1, ry, 0]); st.box(hx, hy, hz, .74, .74, .05, '#dfe3e6', ry); }
+      // 정지선 옆 보조등
+      let rr = e.w / 2 + bay + .8, qx, qz; for (let k = 0; k < 8; k++) { qx = cx - dx * .4 - dz * rr; qz = cz - dz * .4 + dx * rr; if (clear(qx, qz)) break; rr += .9; } st.box(qx, 1.9, qz, .13, 3.8, .13, PO); head(a, qx - dx * .18, 3.1, qz - dz * .18, dx, dz, true);
+    }
+    // 보행 신호: 횡단보도 양쪽 끝에서 건너편을 본다
+    for (const x of s.xw) { const e = x.e, q = x.b ? e.len - x.off + 4.2 : x.off - 4.2; if (q < 0 || q > e.len) continue; roads.at(e, q, o); const w = e.w / 2 + 1.5 * roads.bayAt(e, q) + .9, px = -o.dz, pz = o.dx, cx = o.x, cz = o.z;
+      for (const sd of [-1, 1]) { const hx = cx + px * w * sd, hz = cz + pz * w * sd; if (!clear(hx, hz)) continue; const dx = px * sd, dz = pz * sd, ry = Math.atan2(-dx, -dz); st.box(hx, 1.5, hz, .1, 3, .1, PO); st.box(hx, 2.75, hz, .34, .7, .18, BK, ry); const ids = [L.length, L.length + 1]; for (const k of [0, 1]) L.push([hx - dx * .1, 2.91 - k * .32, hz - dz * .1, ry, .11]); walk.push({ s, x, ids, st: -1 }); } }
   }
-  const lg = new THREE.CircleGeometry(.185, 7); lg.setAttribute('color', new THREE.Float32BufferAttribute(new Array(lg.attributes.position.count * 3).fill(1), 3));
-  const im = new THREE.InstancedMesh(lg, glowMat(), heads.length * 4), m = new THREE.Matrix4(), c = new THREE.Color(); im.frustumCulled = false;
-  heads.forEach((h, i) => { for (let k = 0; k < 4; k++) { const u = (k - 1.5) * .42; m.makeRotationY(h.ry).setPosition(h.x + h.rx * u, 5.95, h.z + h.rz * u); im.setMatrixAt(i * 4 + k, m); im.setColorAt(i * 4 + k, c.set('#1a1a1a')); } });
-  scene.add(im); const ON = ['#ff3524', '#ffb020', '#22ff8c', '#22ff8c'], OFF = ['#3a1512', '#3a2c10', '#0f3022', '#0f3022'];
-  W.updateSignals = (t) => { let ch = false; heads.forEach((h, i) => { const s = sigState(h.a, t); if (s === h.st) return; h.st = s; ch = true; const on = [s === 0, s === 1, false, s === 2]; for (let k = 0; k < 4; k++) im.setColorAt(i * 4 + k, c.set(on[k] ? ON[k] : OFF[k])); }); if (ch) im.instanceColor.needsUpdate = true; };
+  const col = (g) => { g.setAttribute('color', new THREE.Float32BufferAttribute(new Array(g.attributes.position.count * 3).fill(1), 3)); return g; }, m = new THREE.Matrix4(), c = new THREE.Color(), v = new THREE.Vector3();
+  const inst = (g, T) => { const im = new THREE.InstancedMesh(col(g), glowMat(), Math.max(1, T.length)); im.frustumCulled = false; T.forEach(([x, y, z, ry, R], i) => { m.makeRotationY(ry).scale(v.set(R, R, R)).setPosition(x, y, z); im.setMatrixAt(i, m); im.setColorAt(i, c.set('#1a1a1a')); }); scene.add(im); return im; };
+  const arrow = new THREE.ShapeGeometry(new THREE.Shape([[-1, 0], [-.15, .8], [-.15, .32], [.95, .32], [.95, -.32], [-.15, -.32], [-.15, -.8]].map(([x, y]) => new THREE.Vector2(x, y)))), li = inst(new THREE.CircleGeometry(1, 12), L), ai = inst(arrow, A);
+  { const cv = document.createElement('canvas'); cv.width = cv.height = 128; const g = cv.getContext('2d'); g.fillStyle = '#1c58b8'; g.fillRect(0, 0, 128, 128); g.strokeStyle = '#fff'; g.lineWidth = 5; g.strokeRect(6, 6, 116, 116); g.lineWidth = 11; g.beginPath(); g.moveTo(86, 74); g.lineTo(86, 40); g.lineTo(48, 40); g.stroke(); g.fillStyle = '#fff'; g.beginPath(); g.moveTo(26, 40); g.lineTo(52, 20); g.lineTo(52, 60); g.fill(); g.font = 'bold 34px PlexKR, sans-serif'; g.textAlign = 'center'; g.fillText('비보호', 64, 110); const tx = new THREE.CanvasTexture(cv), im = new THREE.InstancedMesh(new THREE.PlaneGeometry(.7, .7), new THREE.MeshBasicMaterial({ map: tx }), Math.max(1, signs.length)); im.count = signs.length; signs.forEach(([x, y, z, ry], i) => im.setMatrixAt(i, m.makeRotationY(ry).setPosition(x, y, z))); im.frustumCulled = false; scene.add(im); }
+  const ON = { r: '#ff3020', y: '#ffb31c', g: '#1fff8a', l: '#1fff8a' }, OFF = { r: '#34100e', y: '#33260d', g: '#0c2a1c', l: '#0c2a1c' }, q = {}; let fr = 0; W.heads = heads;
+  W.updateSignals = (t) => {
+    if (fr++ % 5) return; let ch = false;
+    for (const h of heads) { sigState(h.a, t, q); const go = h.a.mv & 2 ? q.s === 2 : q.l === 2, ye = q.s === 1 || q.l === 1 && q.s !== 2, ar = h.a.four && q.l === 2, on = { g: go && !(ar && !(h.a.mv & 2)), l: ar, y: ye, r: !go && !ye || ar && q.s !== 2 && !ye }, k = (on.r ? 'r' : '') + (on.y ? 'y' : '') + (on.l ? 'l' : '') + (on.g ? 'g' : ''); if (k === h.st) continue; h.st = k; ch = true; for (const n in h.ids) (n === 'l' ? ai : li).setColorAt(h.ids[n], c.set(on[n] ? ON[n] : OFF[n])); }
+    for (const w of walk) { walkState(w.s, w.x, t, q); const k = q.s === 1 ? (t * 2 % 2 < 1 ? 1 : 3) : q.s; if (k === w.st) continue; w.st = k; ch = true; li.setColorAt(w.ids[0], c.set(k ? '#34100e' : '#ff3020')); li.setColorAt(w.ids[1], c.set(k === 1 || k === 2 ? '#1fff8a' : '#0c2a1c')); }
+    if (ch) { li.instanceColor.needsUpdate = true; if (ai.instanceColor) ai.instanceColor.needsUpdate = true; }
+  };
   W.updateSignals(0);
 }
 
