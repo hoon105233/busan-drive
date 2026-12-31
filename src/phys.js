@@ -20,15 +20,17 @@ export class Car {
   start() {
     if (this.engine) { this.engine = false; return '시동을 껐어요'; }
     if (this.cond <= 0) return '차가 고장 났어요. 메뉴에서 수리하세요';
-    this.engine = true; this.eng = 0; this.we = 135; this.rpm = 1290; return '';
+    this.engine = true; this.eng = 0; if (this.gear === 'D') { this.g = this.pick(); this.r0 = RATIO[this.g]; this.sh = 1; } this.we = 135; this.rpm = 1290; return '';
   }
   setGear(g, brake) {
     if (g === this.gear) return '';
     if (this.gear === 'P' && brake < .2) return '브레이크를 밟은 채로 기어를 바꾸세요';
-    if ((g === 'P' || g === 'R' && this.u > 1 || g === 'D' && this.u < -1) && Math.abs(this.u) > 1) return '차를 멈춘 뒤에 바꾸세요';
-    this.gear = g; this.g = 0; this.sh = 1; this.r0 = RATIO[0]; this.lock = 0; this.eng = 0; return '';
+    if (g === 'P' && Math.abs(this.u) > 1 || g === 'R' && this.u > 2 || g === 'D' && this.u < -2) return '차를 멈춘 뒤에 바꾸세요';
+    this.gear = g; this.g = g === 'D' ? this.pick() : 0; this.sh = 1; this.r0 = RATIO[this.g]; this.hold = .75; this.since = 9; this.lock = 0; this.eng = 0; return '';
   }
-  shift(n) { this.r0 = this.ratio(); this.g = n; this.sh = 0; this.hold = .75; }
+  /** 지금 속도에 맞는 단: 달리다가 N에서 D로 돌아와도 1단부터 시작하지 않게 */
+  pick() { const w = Math.max(0, this.u) / WR * FINAL * 9.549; let g = 0; while (g < 5 && w * RATIO[g] > 2100) g++; return g; }
+  shift(n) { this.r0 = this.ratio(); this.down = n < this.g; this.g = n; this.sh = 0; this.hold = .75; this.since = 0; }
   ratio() { return this.gear === 'R' ? REV : mix(this.r0, RATIO[this.g], sst(0, 1, this.sh)); }
   /** 엔진 → 토크컨버터 → 변속기. 바퀴에 걸리는 힘(N)을 돌려준다 */
   drive(h, inp) {
@@ -48,9 +50,15 @@ export class Car {
     if (this.gear === 'D' && inp.eb) { // 엔진 브레이크: 회전수가 허락하는 만큼 낮은 단으로 내려 버틴다
       this.hold -= h; const n = wt * 9.549; if (this.sh >= 1 && this.hold <= 0) { if (this.g > 0 && n * RATIO[this.g - 1] / RATIO[this.g] < 3700) this.shift(this.g - 1); else if (n > 5600 && this.g < 5) this.shift(this.g + 1); }
     } else if (this.gear === 'D') { // 변속 시점: 살살 밟으면 일찍, 깊이 밟으면 늦게
-      this.hold -= h; const n = wt * 9.549, q = this.te; if (this.sh >= 1 && this.hold <= 0) {
-        const up = 1750 + q * 1050 + q * q * q * 3050, dn = 1050 + q * 700 + q * q * 900; if (this.g < 5 && n > up && !(inp.brk > .1)) this.shift(this.g + 1);
-        else if (this.g > 0) { const nd = n * RATIO[this.g - 1] / RATIO[this.g]; if (n < dn && nd < up * .9 || q > .88 && nd < 5000) this.shift(this.g - 1); }
+      this.hold -= h; this.since = (this.since ?? 9) + h; const n = wt * 9.549, off = this.te < .06;
+      this.floor = this.te > .88 ? (this.floor || 0) + h : 0; this.lift = off ? (this.lift || 0) + h : 0; this.press = off ? 0 : (this.press || 0) + h; const kick = this.floor > 1;
+      // 페달을 떼고 밟을 때마다 단이 오르내리지 않게, 밟은 정도를 천천히 따라가는 값으로 정한다
+      if (!off || this.lift > 4) this.qf = (this.qf || 0) + (this.te - (this.qf || 0)) * Math.min(1, h / (this.te > (this.qf || 0) ? .45 : 1.8)); const q = kick ? this.te : this.qf;
+      if (this.sh >= 1 && this.hold <= 0) {
+        // 발을 떼고 있으면 쓰던 단을 지킨다. 회전수가 너무 높을 때만 한 단 올린다
+        const up = 1600 + q * 1150 + q * q * q * 3100, dn = 1000 + q * 450 + q * q * 450, k = RATIO[this.g - 1] / RATIO[this.g];
+        if (this.g < 5 && !(inp.brk > .1) && (off ? this.lift > .8 && n > 4000 : n > up && (this.press > 2.5 && (!this.down || this.since > 2.2) || this.since > 6 || n > Math.max(up + 900, 4200)))) this.shift(this.g + 1);
+        else if (this.g > 0) { if (kick && n < 3000 && n * k < 4700) this.shift(this.g > 1 && n * RATIO[this.g - 2] / RATIO[this.g] < 3900 ? this.g - 2 : this.g - 1); else if (n < dn && n * k < up * .85 && (n < 1000 || this.since > 1.5)) this.shift(this.g - 1); }
       }
     } else if (this.u < -9) return 0;
     return dir * (tr * tp * this.eng + tl) * R * FINAL * .93 / WR;
