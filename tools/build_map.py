@@ -70,6 +70,19 @@ for s in SEG:
             e=dict(a=nu,b=nv,pts=q,dir=d,cls=c,link=p['subclass']=='link',name=(p['names'] or {}).get('primary') or '',spd=max(sp) if sp else (SPD[c] if p['subclass']!='link' else 40),
                    lv=[(k,[x-u for x in r]) for k,r in lv],br=[[x-u for x in r] for r in br])
             edges.append(e)
+# 지하차도가 잘린 끝을 옆의 지상 도로로 이어 준다
+CE=[(e,k) for e in edges if e['name']=='센텀시티지하도로' for k in('a','b') if 't' in e[k][-6:] ]
+for e,k in CE:
+    out_=(k=='b')==(e['dir']!=-1); p=e['pts'][-1] if k=='b' else e['pts'][0]; r=e['pts'][-2] if k=='b' else e['pts'][1]
+    dx,dz=p[0]-r[0],p[1]-r[1];l=math.hypot(dx,dz);dx/=l;dz/=l;best=None
+    for f in edges:
+        if f is e or f['cls'] not in('secondary','tertiary') or any(x>0 for x,_ in f['lv']): continue
+        for n,q,u in((f['a'],f['pts'][0],f['pts'][1]),(f['b'],f['pts'][-1],f['pts'][-2])):
+            v=(q[0]-p[0],q[1]-p[1]);D_=math.hypot(*v);fw=v[0]*dx+v[1]*dz
+            if 25<D_<260 and fw>.8*D_ and (best is None or D_<best[0]): best=(D_,n,q)
+    if best:
+        D_,n,q=best;c=(p[0]+dx*D_*.5,p[1]+dz*D_*.5);cv=[((1-t)**2*p[0]+2*t*(1-t)*c[0]+t*t*q[0],(1-t)**2*p[1]+2*t*(1-t)*c[1]+t*t*q[1]) for t in np.linspace(0,1,7)]
+        edges.append(dict(a=e[k],b=n,pts=cv,dir=1 if out_ else -1,cls='trunk',link=True,name='',spd=40,lv=[],br=[]));print('  tunnel end joined',round(D_),out_)
 # drop tiny disconnected components
 def adj():
     A=C.defaultdict(list)

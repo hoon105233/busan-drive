@@ -147,6 +147,9 @@ export function buildWorld(D, roads, scene) {
   buildBuildings(D, scene, W);
   buildBridge(D, roads, scene, st, W);
   buildSignals(roads, scene, st, W);
+  // 지도 끝에서 끊긴 고가 도로는 공사 막음벽으로 막는다
+  { const deg = new Map(), o = {}; for (const e of roads.edges) for (const n of [e.a, e.b]) deg.set(n, (deg.get(n) || 0) + 1);
+    for (const e of roads.edges) if (e.hi > 3 && e.len > 25) for (const [n, s] of [[e.a, 1.5], [e.b, e.len - 1.5]]) if (deg.get(n) === 1) { roads.at(e, s, o); if (o.y < 3) continue; const ry = Math.atan2(o.dx, o.dz), k = Math.round(e.w / 1.2), rx = Math.cos(ry), rz = -Math.sin(ry); for (let i = 0; i < k; i++) { const t = (i + .5 - k / 2) * e.w / k; st.box(o.x + rx * t, o.y + .55, o.z + rz * t, e.w / k, 1.1, .5, i % 2 ? '#f4f1ea' : '#e2622b', ry); } } }
   { const cs = addChunks(scene, st.geo(), objMat(), 500, 0); cs.forEach((c) => addShadow(scene, W, c, 420)); }
   buildProps(D, scene, W);
   /** 멀리 있는 차선·도로 덧칠은 생략 */
