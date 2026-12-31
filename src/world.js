@@ -57,6 +57,19 @@ export class Boxes {
 }
 const UB = new THREE.BoxGeometry(1, 1, 1);
 
+/** 큰 메시를 칸별로 쪼개 화면 밖 부분을 건너뛴다 (정점은 함께 쓴다) */
+function addChunks(scene, g, m, size, far, order = 0) {
+  const p = g.attributes.position, ix = g.index.array, cells = new Map(), v = new THREE.Vector3();
+  for (let i = 0; i < ix.length; i += 3) { const k = Math.floor((p.getX(ix[i]) + p.getX(ix[i + 1]) + p.getX(ix[i + 2])) / 3 / size) * 1000 + Math.floor((p.getZ(ix[i]) + p.getZ(ix[i + 1]) + p.getZ(ix[i + 2])) / 3 / size); let c = cells.get(k); if (!c) cells.set(k, c = []); c.push(ix[i], ix[i + 1], ix[i + 2]); }
+  const all = new (p.count < 65536 ? Uint16Array : Uint32Array)(ix.length), ib = new THREE.BufferAttribute(all, 1), out = []; let o = 0;
+  for (const c of cells.values()) {
+    all.set(c, o); const q = new THREE.BufferGeometry(); for (const n in g.attributes) q.setAttribute(n, g.attributes[n]); q.setIndex(ib); q.setDrawRange(o, c.length); o += c.length;
+    const b = new THREE.Box3(); for (const i of c) b.expandByPoint(v.set(p.getX(i), p.getY(i), p.getZ(i))); q.boundingSphere = b.getBoundingSphere(new THREE.Sphere());
+    const h = new THREE.Mesh(q, m); h.renderOrder = order; h.matrixAutoUpdate = false; h.userData = { c: q.boundingSphere.center, r: q.boundingSphere.radius, far }; scene.add(h); out.push(h);
+  }
+  return out;
+}
+
 const GROUND_FS = `
 uniform vec3 uPal[16]; varying vec2 vU; varying float vK; varying vec3 vW;
 void main(){ int k=int(vK+.5); float u=vU.x;
@@ -73,7 +86,7 @@ void main(){ int k=int(vK+.5); float u=vU.x;
 const PAL = ['#a2a78f', '#7fa468', '#e6d3a0', '#b9b2a6', '#c0bab0', '#4d5057', '#eef0ee', '#f2b632', '#eef0ee', '#4a86a8', '#eef0ee', '#5f8a55', '#c7ccd0', '#a4a8ac', '#6d7278', '#000'].map(C);
 
 export function buildWorld(D, roads, scene) {
-  const W = { tiles: [] }, M = D.meta;
+  const W = { tiles: [], chunks: [] }, M = D.meta;
   // 하늘
   const sky = new THREE.Mesh(new THREE.SphereGeometry(4000, 24, 12), mat(`varying vec3 vD; void main(){ vD=position; vec4 p=projectionMatrix*mat4(mat3(viewMatrix))*vec4(position,1.); gl_Position=vec4(p.xy,p.w*.99999,p.w); }`,
     `varying vec3 vD; void main(){ vec3 d=normalize(vD); float h=max(d.y,0.); vec3 c=mix(uHor,uTop,pow(min(h*1.9,1.),.55)); float s=max(dot(d,uSunD),0.); c+=uSun*(pow(s,350.)*.9+pow(s,9.)*.16)*(1.-uNight*.35);
@@ -99,13 +112,13 @@ export function buildWorld(D, roads, scene) {
     let n = 0; while (n < ino && D.tv[(vo + src[n]) * 4 + 3] === 0) n += 3;
     for (const [mt, s0, c, ro] of [[base, 0, n, -6], [over, n, ino - n, -5]]) { if (!c) continue;
       const g = new THREE.BufferGeometry(); g.setAttribute('a', at); g.setIndex(ix); g.setDrawRange(s0, c); g.boundingSphere = new THREE.Sphere(new THREE.Vector3(330, 0, 330), 440);
-      const m = new THREE.Mesh(g, mt); m.position.set(x, 0, z); m.renderOrder = ro; m.matrixAutoUpdate = false; m.updateMatrix(); scene.add(m); W.tiles.push(m); }
+      const m = new THREE.Mesh(g, mt); m.position.set(x, 0, z); m.renderOrder = ro; m.matrixAutoUpdate = false; m.updateMatrix(); m.userData = { c: new THREE.Vector3(x + 330, 0, z + 330), r: 440, far: ro === -5 ? 1300 : 0 }; scene.add(m); W.chunks.push(m); }
   }
   // 고가·광안대교
   const em = (extra) => mat(`attribute vec2 b; varying vec2 vU; varying float vK; varying vec3 vW; void main(){ vW=position+vec3(0.,${extra ? '.03' : '0.'},0.); vU=vec2(b.x,0.); vK=b.y; gl_Position=projectionMatrix*viewMatrix*vec4(vW,1.); }`, GROUND_FS, { uniforms: pal, side: THREE.DoubleSide, ...(extra ? { polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -8 } : {}) });
   for (const [v, i, x] of [[D.ev, D.ei, 0], [D.mv, D.mi, 1]]) {
     const ib = new THREE.InterleavedBuffer(v, 5), g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.InterleavedBufferAttribute(ib, 3, 0)); g.setAttribute('b', new THREE.InterleavedBufferAttribute(ib, 2, 3)); g.setIndex(new THREE.BufferAttribute(i, 1));
-    const m = new THREE.Mesh(g, em(x)); m.frustumCulled = false; m.renderOrder = x; scene.add(m);
+    W.chunks.push(...addChunks(scene, g, em(x), 600, x ? 1100 : 0, x));
   }
   const st = new Boxes();
   for (let i = 0; i < D.pill.length; i += 5) { const [x, y, z, a, w] = D.pill.subarray(i, i + 5); st.box(x, (y - 4) / 2, z, 2, y + 4, 2, '#9a9ea2', -a); st.box(x, y - .5, z, 2, 1.1, w * .9, '#9a9ea2', -a); }
@@ -115,13 +128,15 @@ export function buildWorld(D, roads, scene) {
     const V = (i, j) => { const k = j * nx + i; if (id[k] < 0) { id[k] = pos.length / 3; const y = h(i, j); pos.push(x0 + i * G, y > 0 ? y : -.6, z0 + j * G); const a = h(Math.max(i - 1, 0), j) - h(Math.min(i + 1, nx - 1), j), b = h(i, Math.max(j - 1, 0)) - h(i, Math.min(j + 1, nz - 1)), l = Math.hypot(a, 2 * G, b); nor.push(a / l, 2 * G / l, b / l); } return id[k]; };
     for (let j = 0; j < nz - 1; j++) for (let i = 0; i < nx - 1; i++) if (Math.max(h(i, j), h(i + 1, j), h(i, j + 1), h(i + 1, j + 1)) > .4) { const a = V(i, j), b = V(i + 1, j), c = V(i, j + 1), d = V(i + 1, j + 1); idx.push(a, c, b, b, c, d); }
     const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g.setAttribute('normal', new THREE.Float32BufferAttribute(nor, 3)); g.setIndex(idx);
-    scene.add(new THREE.Mesh(g, mat(`varying vec3 vW,vN; void main(){ vW=position; vN=normal; gl_Position=projectionMatrix*viewMatrix*vec4(position,1.); }`,
-      `varying vec3 vW,vN; void main(){ vec3 n=normalize(vN); vec2 q=floor(vW.xz/9.); float r=fract(sin(dot(q,vec2(12.98,78.23)))*43758.5); vec3 c=mix(vec3(.30,.45,.27),vec3(.40,.53,.31),r*.6+.2*n.y); gl_FragColor=vec4(fogit(lit(c,normalize(n*vec3(2.2,1.,2.2))),vW),1.); }`))); }
+    addChunks(scene, g, mat(`varying vec3 vW,vN; void main(){ vW=position; vN=normal; gl_Position=projectionMatrix*viewMatrix*vec4(position,1.); }`,
+      `varying vec3 vW,vN; void main(){ vec3 n=normalize(vN); vec2 q=floor(vW.xz/9.); float r=fract(sin(dot(q,vec2(12.98,78.23)))*43758.5); vec3 c=mix(vec3(.30,.45,.27),vec3(.40,.53,.31),r*.6+.2*n.y); gl_FragColor=vec4(fogit(lit(c,normalize(n*vec3(2.2,1.,2.2))),vW),1.); }`), 1500, 0); }
   buildBuildings(D, scene);
   buildBridge(D, roads, scene, st, W);
   buildSignals(roads, scene, st, W);
-  const stm = new THREE.Mesh(st.geo(), objMat()); stm.frustumCulled = false; scene.add(stm);
+  W.chunks.push(...addChunks(scene, st.geo(), objMat(), 500, 0));
   buildProps(D, scene, W);
+  /** 멀리 있는 차선·도로 덧칠은 생략 */
+  W.cull = (x, z, k = 1) => { for (const m of W.chunks) { const u = m.userData; if (u.far) m.visible = Math.hypot(u.c.x - x, u.c.z - z) - u.r < u.far * k; } };
   return W;
 }
 
@@ -145,7 +160,7 @@ function buildBuildings(D, scene) {
     if (ty === 4) { const w = P.length / 3; for (const p of pts) { P.push(p.x, y0, p.y); N.push(0, -1, 0); A.push(p.x, p.y, 15, id); Col.push(...col); } for (const [a, b, c] of THREE.ShapeUtils.triangulateShape(pts, [])) I.push(w + a, w + b, w + c); }
   }
   const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(P, 3)); g.setAttribute('normal', new THREE.Float32BufferAttribute(N, 3)); g.setAttribute('color', new THREE.Float32BufferAttribute(Col, 3)); g.setAttribute('a', new THREE.Float32BufferAttribute(A, 4)); g.setIndex(I);
-  const m = new THREE.Mesh(g, mat(`attribute vec4 a; attribute vec3 color; varying vec4 vA; varying vec3 vC,vN,vW; void main(){ vA=a; vC=color; vN=normal; vW=position; gl_Position=projectionMatrix*viewMatrix*vec4(position,1.); }`,
+  addChunks(scene, g, mat(`attribute vec4 a; attribute vec3 color; varying vec4 vA; varying vec3 vC,vN,vW; void main(){ vA=a; vC=color; vN=normal; vW=position; gl_Position=projectionMatrix*viewMatrix*vec4(position,1.); }`,
     `varying vec4 vA; varying vec3 vC,vN,vW; float h2(vec2 p){ return fract(sin(dot(p,vec2(12.98,78.23)))*43758.5); }
     void main(){ vec3 n=vN; vec3 c=vC; float ty=vA.z; vec3 e=vec3(0.);
      if(ty<6. && ty!=4.){ bool gl=ty>.5&&ty<1.5; vec2 s=gl?vec2(1./2.4,1./3.8):vec2(1./3.4,1./3.); if(ty>1.5) s=vec2(1./7.,1./6.); vec2 q=vA.xy*s, f=fract(q), i=floor(q);
@@ -155,8 +170,7 @@ function buildBuildings(D, scene) {
      vec3 o=lit(c,n); if(ty>.5&&ty<6.) e+=vec3(.1,.13,.25)*uNight;
      if(ty>3.5&&ty<4.5) e+=vec3(.3,.5,1.)*uNight;
      if(ty>14.5){ vec2 q=floor(vA.xy/2.); float t=floor(uTime*1.5); vec3 l=.5+.5*cos(6.28*(vec3(0.,.33,.67)+dot(q,vec2(.013,.021))+t*.03+h2(q)*.12)); e+=l*(.12+uNight*.9); }
-     gl_FragColor=vec4(fogit(o*(1.-uNight*.25*step(ty,6.))+e,vW),1.); }`, { side: THREE.DoubleSide }));
-  m.frustumCulled = false; scene.add(m);
+     gl_FragColor=vec4(fogit(o*(1.-uNight*.25*step(ty,6.))+e,vW),1.); }`, { side: THREE.DoubleSide }), 700, 0);
 }
 
 /* 광안대교 현수교 구간: 실제 주탑 위치(500 m 간격) */
@@ -197,7 +211,7 @@ function buildSignals(roads, scene, st, W) {
     const hx = x + dz * arm, hz = z - dx * arm; st.box(hx, 5.95, hz, 1.75, .5, .28, '#14181d', ry); st.box(hx + dx * .16, 5.95, hz + dz * .16, 1.95, .7, .03, '#0d1013', ry);
     heads.push({ a, x: hx - dx * .16, z: hz - dz * .16, rx: -dz, rz: dx, ry, st: -1 });
   }
-  const lg = new THREE.CircleGeometry(.185, 12); lg.setAttribute('color', new THREE.Float32BufferAttribute(new Array(lg.attributes.position.count * 3).fill(1), 3));
+  const lg = new THREE.CircleGeometry(.185, 7); lg.setAttribute('color', new THREE.Float32BufferAttribute(new Array(lg.attributes.position.count * 3).fill(1), 3));
   const im = new THREE.InstancedMesh(lg, glowMat(), heads.length * 4), m = new THREE.Matrix4(), c = new THREE.Color(); im.frustumCulled = false;
   heads.forEach((h, i) => { for (let k = 0; k < 4; k++) { const u = (k - 1.5) * .42; m.makeRotationY(h.ry).setPosition(h.x + h.rx * u, 5.95, h.z + h.rz * u); im.setMatrixAt(i * 4 + k, m); im.setColorAt(i * 4 + k, c.set('#1a1a1a')); } });
   scene.add(im); const ON = ['#ff3524', '#ffb020', '#22ff8c', '#22ff8c'], OFF = ['#3a1512', '#3a2c10', '#0f3022', '#0f3022'];

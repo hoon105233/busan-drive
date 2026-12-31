@@ -165,9 +165,9 @@ function tick(now) {
     time += dt; mt += dt; const q = W.bridge, a = mt * .035 - .35; cam.position.set(q.c.x - q.rt.x * -1 * 620 * Math.cos(a) + q.ax.x * 620 * Math.sin(a), 46, q.c.z + q.rt.z * 620 * Math.cos(a) + q.ax.z * 620 * Math.sin(a)); cam.lookAt(q.c.x, 58, q.c.z); cam.rotateY(.3); cam.updateMatrixWorld(); U.uBeam.value = 0; snd.up({ rpm: 0, thr: 0, v: 0 }, true, false);
   }
   if (W) {
-    W.updateSignals(time); W.updateProps(mode === 'drive' ? car.x : cam.position.x, mode === 'drive' ? car.z : cam.position.z, 330); W.pool.visible = U.uNight.value > .2; W.sea.position.x = Math.round(cam.position.x / 100) * 100; W.sea.position.z = Math.round(cam.position.z / 100) * 100;
+    W.cull(cam.position.x, cam.position.z); W.updateSignals(time); W.updateProps(mode === 'drive' ? car.x : cam.position.x, mode === 'drive' ? car.z : cam.position.z, 330); W.pool.visible = U.uNight.value > .2; W.sea.position.x = Math.round(cam.position.x / 100) * 100; W.sea.position.z = Math.round(cam.position.z / 100) * 100;
     model.group.visible = mode === 'drive'; if (mode === 'drive') model.update(car, st); const ck = mode === 'drive' && S.view === 'cockpit', gl = r.getContext();
-    if (ck) cock.renderMirrors(r, scene, car, S.quality === 'low' || pf.half ? (pf.odd = !pf.odd) ? 1 : 0 : S.quality === 'high' ? 2 : 1, model);
+    if (ck) cock.renderMirrors(r, scene, car, S.quality === 'low' || S.quality === 'auto' && scale < .75 || pf.half ? (pf.odd = !pf.odd) ? 1 : 0 : S.quality === 'high' ? 2 : 1, model);
     model.group.visible = mode === 'drive' && S.view === 'chase'; r.clear();
     if (ck) { gl.depthRange(0, .02); r.render(cock.scene, cock.cam); gl.depthRange(.02, 1); } // 운전석을 먼저 그려 가려지는 바깥은 칠하지 않는다
     r.render(scene, cam); if (ck) gl.depthRange(0, 1);
@@ -186,7 +186,7 @@ function ui() {
 
 (async () => {
   try {
-    D = await loadData('busan.bin', (p) => $('#bar').style.width = p * 90 + '%'); roads = new Roads(D); W = buildWorld(D, roads, scene); car = new Car(roads); model = new CarModel(scene, S.color); cock = new Cockpit(gauge); traffic = new Traffic(roads, scene); map = new MiniMap(roads, D.meta.dom, $('#map'));
+    D = await loadData('busan.bin?v=' + BUILD, (p) => $('#bar').style.width = p * 90 + '%'); roads = new Roads(D); W = buildWorld(D, roads, scene); car = new Car(roads); model = new CarModel(scene, S.color); cock = new Cockpit(gauge); traffic = new Traffic(roads, scene); map = new MiniMap(roads, D.meta.dom, $('#map'));
     if (document.fonts) await Promise.race([Promise.all([document.fonts.load('78px DSEG', '8'), document.fonts.load('30px DoHyeonS', '부'), document.fonts.load('500 20px PlexKR', '부')]), new Promise((f) => setTimeout(f, 2500))]).catch(() => { });
     goSpot(); mode = 'menu'; apply(); $('#bar').style.width = 0; $('#startt').textContent = '출발하기'; $('#start').disabled = false; window.__g = { get car() { return car; }, S, st, inp, roads, traffic, r, pf, place, get time() { return time; }, cam, cock, W, scene, act, U };
   } catch (e) { console.error(e); $('#err').textContent = '맵을 불러오지 못했어요. 새로고침해 주세요. ' + (e.message || ''); }

@@ -1,1 +1,14 @@
-{"name":"busan-drive","private":true,"type":"module","scripts":{"build":"esbuild src/main.js --bundle --minify --format=esm --target=es2020 --outfile=docs/game.js && cp -r public/* docs/","dev":"esbuild src/main.js --bundle --outfile=docs/game.js --servedir=docs"},"dependencies":{"dseg":"^0.46.0","esbuild":"^0.28.2","three":"^0.188.0"}}
+{
+  "name": "busan-drive",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "node build.mjs",
+    "dev": "esbuild src/main.js --bundle --define:BUILD='\"dev\"' --outfile=docs/game.js --servedir=docs"
+  },
+  "dependencies": {
+    "dseg": "^0.46.0",
+    "esbuild": "^0.28.2",
+    "three": "^0.188.0"
+  }
+}

@@ -151,7 +151,7 @@ export class Cockpit {
       { n: '오른쪽', p: [.83, 1.01, -1.42], s: [.31, .19], ry: -.58, yaw: .2, pitch: -.05, cp: [1.0, 1.02, -.8], fov: 27, a: 1.5 },
       { n: '룸', p: [.0, 1.38, -.6], s: [.3, .085], ry: -.42, yaw: 0, pitch: -.03, cp: [0, 1.3, .9], fov: 15, a: 3.4 }];
     const def = new THREE.PerspectiveCamera(); for (const m of this.mirrors) {
-      m.cam = new THREE.PerspectiveCamera(m.fov, m.a, .4, 700); m.cam.rotation.order = 'YXZ'; m.dy = 0; m.dp = 0; m.rt = null;
+      m.cam = new THREE.PerspectiveCamera(m.fov, m.a, .4, 450); m.cam.rotation.order = 'YXZ'; m.dy = 0; m.dp = 0; m.rt = null;
       m.mesh = new THREE.Mesh(new THREE.PlaneGeometry(...m.s), new THREE.MeshBasicMaterial({ color: 0xffffff })); m.mesh.position.set(...m.p); m.mesh.rotation.order = 'YXZ'; m.mesh.rotation.y = m.ry; const uv = m.mesh.geometry.attributes.uv; for (let i = 0; i < 4; i++) uv.setX(i, 1 - uv.getX(i)); g.add(m.mesh);
       const h = new Boxes().box(0, 0, -.035, m.s[0] + .028, m.s[1] + .026, .05, dk2).geo(), hm = new THREE.Mesh(h, M); hm.position.copy(m.mesh.position); hm.rotation.copy(m.mesh.rotation); g.add(hm);
       m.frame = new THREE.Mesh(new THREE.PlaneGeometry(m.s[0] + .03, m.s[1] + .03), new THREE.MeshBasicMaterial({ color: '#ff7a1a' })); m.frame.position.z = -.003; m.frame.visible = false; m.mesh.add(m.frame);
