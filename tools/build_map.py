@@ -742,6 +742,8 @@ eb=[L[i].buffer(edges[i]['w']/2-.15,cap_style='flat') for i in EL];et=STRtree(eb
 def quad(a,b,c,d,col):
     k=len(EV);EV.extend([(*a,0,col),(*b,0,col),(*c,0,col),(*d,0,col)]);EI.extend([k,k+1,k+2,k+2,k+1,k+3])
 pill=[]
+def yat(j,q):
+    P=edges[j]['pts'];return np.interp(L[j].project(q),np.r_[0,np.cumsum([math.dist(a,b) for a,b in zip(P,P[1:])])],edges[j]['y'])
 for i in EL:
     e=edges[i];p=[];y=[]
     for (a_,b_,ya,yb) in zip(e['pts'],e['pts'][1:],e['y'],e['y'][1:]):
@@ -767,7 +769,7 @@ for i in EL:
         while cum>38:
             cum-=38;f_=1-cum/sl_ if sl_ else 0;f_=min(max(f_,0),1);yy=y0+(y1-y0)*f_;pp=(p[s][0]+(p[s+1][0]-p[s][0])*f_,p[s][1]+(p[s+1][1]-p[s][1])*f_)
             if yy<=4: continue
-            q=Point(pp); under=any(abs(0)==0 and L[j].distance(q)<edges[j]['w']/2+1.4 for j in tr.query(q.buffer(12)) if j!=i and edges[j]['hi']<yy-3)
+            q=Point(pp); under=any(abs(0)==0 and L[j].distance(q)<edges[j]['w']/2+1.4 for j in tr.query(q.buffer(12)) if j!=i and yat(j,q)<yy-3)
             if not (road.contains(q) or under): pill.append((pp[0],yy-1.3,pp[1],math.atan2(p[s+1][1]-p[s][1],p[s+1][0]-p[s][0]),e['w']))
 for vs,nn in elev:
     pass
