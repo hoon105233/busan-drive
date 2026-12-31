@@ -121,13 +121,17 @@ export function buildWorld(D, roads, scene) {
   // 땅은 깊이를 남겨 바다·하늘이 가려진 곳을 다시 칠하지 않게 하고, 그 위 도로·차선은 덧칠만 한다
   const GV = `attribute vec4 a; varying vec2 vU; varying float vK; varying vec3 vW; void main(){ vec4 p=modelMatrix*vec4(a.x/80.,0.,a.y/80.,1.); vW=p.xyz; vU=vec2(a.z/50.,0.); vK=a.w; gl_Position=projectionMatrix*viewMatrix*p; }`;
   const base = mat(GV, GROUND_FS, { uniforms: pal, side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: 2, polygonOffsetUnits: 16 }), over = mat(GV, GROUND_FS, { uniforms: pal, side: THREE.DoubleSide, depthWrite: false });
+  const big = new Map(); // 땅 면은 가벼우니 2.5km 묶음으로 합쳐 그리기 횟수를 줄인다
   for (const [x, z, vo, vn, io, ino] of M.tiles) {
     const at = new THREE.BufferAttribute(D.tv.subarray(vo * 4, (vo + vn) * 4), 4), src = D.ti.subarray(io, io + ino), ix = new THREE.BufferAttribute(vn < 65536 ? new Uint16Array(src) : src, 1);
     let n = 0; while (n < ino && D.tv[(vo + src[n]) * 4 + 3] === 0) n += 3;
-    for (const [mt, s0, c, ro] of [[base, 0, n, -6], [over, n, ino - n, -5]]) { if (!c) continue;
+    if (n) { const k = Math.floor(x / 2500) * 100 + Math.floor(z / 2500); let b = big.get(k); if (!b) big.set(k, b = { a: [], i: [], x0: x, x1: x, z0: z, z1: z }); b.x0 = Math.min(b.x0, x); b.x1 = Math.max(b.x1, x); b.z0 = Math.min(b.z0, z); b.z1 = Math.max(b.z1, z);
+      const re = new Map(); for (let j = 0; j < n; j++) { const q = src[j]; let w = re.get(q); if (w === undefined) { re.set(q, w = b.a.length / 4); const o = (vo + q) * 4; b.a.push(D.tv[o] + x * 80, D.tv[o + 1] + z * 80, D.tv[o + 2], D.tv[o + 3]); } b.i.push(w); } }
+    for (const [mt, s0, c, ro] of [[over, n, ino - n, -5]]) { if (!c) continue;
       const g = new THREE.BufferGeometry(); g.setAttribute('a', at); g.setIndex(ix); g.setDrawRange(s0, c); g.boundingSphere = new THREE.Sphere(new THREE.Vector3(330, 0, 330), 440);
-      const m = new THREE.Mesh(g, mt); m.position.set(x, 0, z); m.renderOrder = ro; m.matrixAutoUpdate = false; m.updateMatrix(); m.userData = { c: new THREE.Vector3(x + 330, 0, z + 330), r: 440, far: ro === -5 ? 1300 : 0 }; scene.add(m); W.chunks.push(m); }
+      const m = new THREE.Mesh(g, mt); m.position.set(x, 0, z); m.renderOrder = ro; m.matrixAutoUpdate = false; m.updateMatrix(); m.userData = { c: new THREE.Vector3(x + 330, 0, z + 330), r: 440, far: 1300 }; scene.add(m); W.chunks.push(m); }
   }
+  for (const b of big.values()) { const g = new THREE.BufferGeometry(); g.setAttribute('a', new THREE.Float32BufferAttribute(b.a, 4)); g.setIndex(b.i); const w = b.x1 - b.x0 + 660, d = b.z1 - b.z0 + 660; g.boundingSphere = new THREE.Sphere(new THREE.Vector3(b.x0 + w / 2, 0, b.z0 + d / 2), Math.hypot(w, d) / 2); const m = new THREE.Mesh(g, base); m.renderOrder = -6; m.matrixAutoUpdate = false; scene.add(m); }
   // 고가·광안대교
   const em = (extra) => mat(`attribute vec2 b; varying vec2 vU; varying float vK; varying vec3 vW; void main(){ vW=position+vec3(0.,${extra ? '.03' : '0.'},0.); vU=vec2(b.x,0.); vK=b.y; gl_Position=projectionMatrix*viewMatrix*vec4(vW,1.); }`, GROUND_FS, { uniforms: pal, side: THREE.DoubleSide, ...(extra ? { polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -8 } : {}) });
   for (const [v, i, x] of [[D.ev, D.ei, 0], [D.mv, D.mi, 1]]) {

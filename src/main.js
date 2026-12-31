@@ -30,7 +30,7 @@ const OPT = [
   ['sound', '소리', [[1, '켜기'], [0, '끄기']]],
   ['fps', '프레임 표시', [[1, '켜기'], [0, '끄기']]],
 ];
-const S = { time: 'dusk', traffic: 16, view: 'cockpit', color: COLORS[0], rules: 1, damage: 0, touch: 'auto', pedal: 'slide', quality: 'auto', mirror: 256, sound: 1, fps: 0, spot: 0, scale: .9 };
+const S = { time: 'dusk', traffic: 16, view: 'cockpit', color: COLORS[0], rules: 1, damage: 0, touch: 'auto', pedal: 'slide', quality: 'auto', mirror: 256, sound: 1, fps: 0, spot: 0, res: .95 };
 try { const o = JSON.parse(localStorage.getItem('busan-drive') || '{}'); for (const k in S) if (k in o) S[k] = o[k]; } catch { }
 const save = () => { try { localStorage.setItem('busan-drive', JSON.stringify(S)); } catch { } };
 
@@ -55,7 +55,7 @@ function apply(k) {
   if (all || k === 'traffic') traffic.setCount(S.traffic);
   if (all || k === 'color') { model.setColor(S.color); cock.setColor(S.color); }
   if (all || k === 'mirror' || k === 'quality') cock.setRes(S.quality === 'low' ? Math.min(S.mirror, 192) : S.mirror);
-  if (all || k === 'quality') { scale = S.quality === 'auto' ? S.scale : 1; U.uFogD.value = { low: 1100, mid: 1700, high: 2400, auto: 1700 }[S.quality]; resize(); }
+  if (all || k === 'quality') { scale = S.quality === 'auto' ? S.res : 1; U.uFogD.value = { low: 1100, mid: 1700, high: 2400, auto: 1700 }[S.quality]; resize(); }
   if (k === 'view' || all) $('#hud').classList.toggle('cock', S.view === 'cockpit');
   if (all || k === 'touch') setTouch(S.touch === 'on' || (S.touch === 'auto' && touching));
   $('#score').hidden = !S.rules; $('#fps').hidden = !S.fps;
@@ -165,16 +165,27 @@ function tick(now) {
     time += dt; mt += dt; const q = W.bridge, a = mt * .035 - .35; cam.position.set(q.c.x - q.rt.x * -1 * 620 * Math.cos(a) + q.ax.x * 620 * Math.sin(a), 46, q.c.z + q.rt.z * 620 * Math.cos(a) + q.ax.z * 620 * Math.sin(a)); cam.lookAt(q.c.x, 58, q.c.z); cam.rotateY(.3); cam.updateMatrixWorld(); U.uBeam.value = 0; snd.up({ rpm: 0, thr: 0, v: 0 }, true, false);
   }
   if (W) {
-    W.shadowOn = S.quality !== 'low'; W.cull(cam.position.x, cam.position.z); W.updateSignals(time); W.updateProps(mode === 'drive' ? car.x : cam.position.x, mode === 'drive' ? car.z : cam.position.z, 330); W.pool.visible = U.uNight.value > .2; W.sea.position.x = Math.round(cam.position.x / 100) * 100; W.sea.position.z = Math.round(cam.position.z / 100) * 100;
+    W.shadowOn = S.quality !== 'low'; W.cull(cam.position.x, cam.position.z, S.quality === 'auto' && pf.far || 1); W.updateSignals(time); W.updateProps(mode === 'drive' ? car.x : cam.position.x, mode === 'drive' ? car.z : cam.position.z, 330); W.pool.visible = U.uNight.value > .2; W.sea.position.x = Math.round(cam.position.x / 100) * 100; W.sea.position.z = Math.round(cam.position.z / 100) * 100;
     model.group.visible = mode === 'drive'; if (mode === 'drive') model.update(car, st); const ck = mode === 'drive' && S.view === 'cockpit', gl = r.getContext();
-    if (ck) cock.renderMirrors(r, scene, car, S.quality === 'low' || S.quality === 'auto' && scale < .75 || pf.half ? (pf.odd = !pf.odd) ? 1 : 0 : S.quality === 'high' ? 2 : 1, model);
+    if (ck) cock.renderMirrors(r, scene, car, S.quality === 'low' || S.quality === 'auto' && pf.half ? (pf.odd = !pf.odd) ? 1 : 0 : S.quality === 'high' ? 2 : 1, model);
     model.group.visible = mode === 'drive' && S.view === 'chase'; r.clear();
     if (ck) { gl.depthRange(0, .02); r.render(cock.scene, cock.cam); gl.depthRange(.02, 1); } // 운전석을 먼저 그려 가려지는 바깥은 칠하지 않는다
     r.render(scene, cam); if (ck) gl.depthRange(0, 1);
   }
   uiT += dt; if (mode === 'drive' && uiT > .05) { uiT = 0; ui(); }
   // 성능에 맞춰 해상도 자동 조절
-  if (raw > .3 || time < 3) { pf.n = pf.t = 0; } pf.n++; pf.t += raw; if (pf.t > 1) { pf.fps = pf.n / pf.t; pf.n = pf.t = 0; if (S.fps) $('#fps').textContent = `${Math.round(pf.fps)} fps · 해상도 ${Math.round(r.getPixelRatio() * 100)}% · 그리기 ${r.info.render.calls}`; if (S.quality === 'auto' && W && !document.hidden) { if (pf.fps < 47) { pf.good = 0; if (++pf.slow >= 2) { pf.slow = 0; if (scale > .5) { S.scale = scale = Math.max(.5, scale - .1); resize(); save(); } else pf.half = true; } } else { pf.slow = 0; if (pf.fps > 57 && ++pf.good > 12 && scale < 1) { pf.good = 0; S.scale = scale = Math.min(1, scale + .05); resize(); save(); } } } }
+  if (raw > .3 || time < 3) { pf.n = pf.t = 0; } pf.n++; pf.t += raw; if (pf.t > 1) { pf.fps = pf.n / pf.t; pf.n = pf.t = 0; if (S.fps) $('#fps').textContent = `${Math.round(pf.fps)} fps · 해상도 ${Math.round(r.getPixelRatio() * 100)}% · 그리기 ${r.info.render.calls}`; if (S.quality === 'auto' && W && !document.hidden) tune(); }
+}
+/** 느리면 거울 → 해상도 순으로 줄인다. 해상도를 줄여도 안 빨라지면 화면 탓이 아니므로 되돌리고 먼 물체를 줄인다 */
+function tune() {
+  const set = (v) => { S.res = scale = v; resize(); save(); };
+  pf.hold = Math.max(0, (pf.hold || 0) - 1);
+  if (pf.fps < 47) {
+    pf.good = 0; if (++pf.slow < 2) return; pf.slow = 0;
+    if (!pf.half) { pf.half = true; return; }
+    if (pf.was) { const [v, f] = pf.was; pf.was = null; if (pf.fps < f * 1.06) { set(v); pf.far = .55; pf.hold = 30; return; } }
+    if (!pf.hold && scale > .6) { pf.was = [scale, pf.fps]; set(Math.max(.6, scale - .1)); }
+  } else { pf.slow = 0; pf.was = null; if (pf.fps > 57 && ++pf.good > 10) { pf.good = 0; if (scale < 1) set(Math.min(1, scale + .05)); else if (pf.far) pf.far = 0; else pf.half = false; } }
 }
 let ln = '', rt = 0;
 function ui() {
