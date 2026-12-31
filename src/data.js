@@ -48,7 +48,7 @@ export class Roads {
       const s = { id: i / 4, x: D.sg[i], z: D.sg[i + 1], ap: [], xw: [] };
       for (let j = 0; j < D.sg[i + 3]; j++) {
         const q = (D.sg[i + 2] + j) * 8, e = this.edges[D.sa[q]], n = e.lanes + D.sa[q + 6], lanes = []; for (let k = 0; k < n; k++) lanes.push(D.sa[q + 5] >> 3 * k & 7);
-        const a = { e, dir: D.sa[q + 1] ? 1 : -1, ph: D.sa[q + 2], off: D.sa[q + 3], mv: D.sa[q + 4], lanes, bay: D.sa[q + 6], s }; s.ap.push(a); e.sig.push(a);
+        const a = { e, dir: D.sa[q + 1] ? 1 : -1, ph: D.sa[q + 2], off: D.sa[q + 3], mv: D.sa[q + 4], lanes, bay: D.sa[q + 6], k: D.sa[q + 7] % 100 / 100, sp: D.sa[q + 7] >= 100, s }; s.ap.push(a); e.sig.push(a);
       }
       this.signals.push(s);
     }
@@ -67,12 +67,12 @@ export class Roads {
     const P = s.phases = []; const add = (S, L, d) => { if (S.length || L.length) P.push({ S: new Set(S), L: new Set(L), d }); };
     for (const ph of [0, 1]) {
       const G = s.ap.filter((a) => a.ph === ph), stem = G.filter((a) => !(a.mv & 2)), g = G.filter((a) => a.mv & 2), L = g.filter((a) => a.mv & 1), big = g.some((a) => a.e.cls === 1);
-      const tS = (big ? 24 : 18) + s.id % 4 * 2;
+      const tS = (big ? 24 : 18) + s.id % 4 * 2, sp = L.some((a) => a.sp); // sp: 마주 보는 좌회전이 부딪히는 좁은 교차로는 한 방향씩
       if (g.length) {
         if (!L.length) add(g, [], tS);
-        else if (L.every((a) => a.lanes[0] === 1)) { // 좌회전 전용 차로: 직진과 좌회전을 나눠 준다
+        else if (!sp && L.every((a) => a.lanes[0] === 1)) { // 좌회전 전용 차로: 직진과 좌회전을 나눠 준다
           const only = L.length === 1 && g.length > 1 ? L : [], one = g.length === 1; if (one) add(g, L, tS); else if (s.id % 3) { add(g, [], tS); add(only, L, 11); } else { add(only, L, 11); add(g, [], tS); }
-        } else if (g.every((a) => a.lanes.length === 1) && g.length > 1) { add(g, [], tS); L.forEach((a) => a.perm = true); } // 비보호 좌회전
+        } else if (!sp && g.every((a) => a.lanes.length === 1) && g.length > 1) { add(g, [], tS); L.forEach((a) => a.perm = true); } // 비보호 좌회전
         else for (const a of g) add([a], a.mv & 1 ? [a] : [], 17); // 직진·좌회전 동시신호
       }
       for (const a of stem) add([], [a], 14); // T자 끝

@@ -330,7 +330,7 @@ for i,n in enumerate(jn):
 cl=C.defaultdict(set)
 for n in jn: cl[fd(n)].add(n)
 osm=[Point(P(i['geometry']['coordinates'])) for i in INF if i['properties']['class']=='traffic_signals']; ot=STRtree(osm)
-sigs=[];SL=[];XW=[];NC={};WZ=[];SR=[]
+sigs=[];SL=[];XW=[];NC={};WZ=[];SR=[];PUSH=[]
 # 우회전 전용 길(교통섬 옆길)이 정지선 앞에서 갈라져 오른쪽 길로 이어지는가
 wr_=lambda t:(t+math.pi)%(2*math.pi)-math.pi
 def dir_at(e,at_b,off=0,ln=6): # 끝점에서 길 안쪽으로 향하는 각도
@@ -367,7 +367,8 @@ def slip(j,at_b,off,legs):
                 seen.add(n);h=dir_at(g,True);o=[y for y in(edges[i] for i in A[n]) if y['dir'] and y['a']==n and y['link']]
                 if not o: break
                 g=max(o,key=lambda y:math.cos(wr_(dir_at(y,False)-h-math.pi)));L_+=g['L'].length;n=g['b']
-    return [x[0] for x in ex] if len(hit)==len(ex) else None
+    # 오른쪽 길이 여럿이면 직각에 가장 가까운 길이 옆길로 이어지는지 본다
+    if hit: k=min(range(len(ex)),key=lambda i:abs(wr_(ex[i][0][2]-base-math.pi)-math.pi/2));return k in hit,[ex[i][0] for i in hit]
 for e in edges: e['sig']=None
 for ns in cl.values():
     legs=[]
@@ -400,6 +401,17 @@ for ns in cl.values():
         ln=e['L'] if not at_b else LineString(e['pts'][::-1])
         cross_l=[m[3] for m,b in zip(legs,ax) if b!=a]
         while off<e['L'].length*.75 and off<40 and any(ln.interpolate(off).distance(m['L'])<m['w']/2+4.5 for m in cross_l): off+=1.5
+        # 횡단보도와 정지선이 가로지르는 길 위로 나오지 않게 뒤로 민다(비스듬한 교차로는 횡단보도 양 끝까지 본다)
+        off0_=off
+        if not e['link']:
+            inn=[(edges[q],0) for n in ns for q in A[n] if edges[q]['a'] in ns and edges[q]['b'] in ns]
+            def crs(m,b2):
+                h_=dir_at(m,b2,0,20);return abs(math.sin(h_-ang))>.5
+            pv=unary_union([m['L'].buffer(m['w']/2+1.6,cap_style='flat') for m,b2 in [(l_[3],l_[1]) for l_ in legs if l_[0]!=j and not l_[3]['link']]+inn if m is not e and m['hi']<.5 and crs(m,b2)])
+            lim_=min(46,e['L'].length*.72)
+            def zeb(o): return shapely.ops.substring(ln,max(0,o-6.2),o).buffer(e['w']/2-.2,cap_style='flat')
+            while off<lim_ and not pv.is_empty and zeb(off).intersects(pv): off+=.75
+        PUSH.append((sid,round(off0_,1),round(off,1)))
         if inc:
             rel=lambda m:(m[2]-ang-math.pi+3*math.pi)%(2*math.pi)-math.pi
             mv=0
@@ -410,8 +422,8 @@ for ns in cl.values():
             if mv&4 and mv!=4:
                 sl_=slip(j,at_b,off,legs)
                 if sl_: # 이미 옆길로 우회전했으므로 교차로 안에서는 우회전하지 않는다
-                    mv&=~4;SR.append((sid,j,e['name']))
-                    for m in sl_:
+                    if sl_[0]: mv&=~4;SR.append((sid,j,e['name']))
+                    for m in sl_[1]:
                         t_=wr_(m[2]-ang);WZ.append(Polygon([(cx,cz)]+[(cx+75*math.cos(ang+t_*k/4),cz+75*math.sin(ang+t_*k/4)) for k in range(5)]))
             mv=mv or 2
             n_=e['n'];bay=0;LL_=e['L'].length
@@ -436,7 +448,7 @@ for ns in cl.values():
     for n in ns: NC[n]=len(sigs)
     SL.append([(l[0],l[1],l[2]) for l in legs]);sigs.append((cx,cz,ap))
 used=sum(any(math.dist((s[0],s[1]),o.coords[0])<50 for s in sigs) for o in osm if DOM.contains(o))
-log('slip lanes',len(SR),SR);log('signals',len(sigs),'osm covered',used,'of',sum(DOM.contains(o) for o in osm))
+log('pushed',sum(b-a>.5 for _,a,b in PUSH),'of',len(PUSH),[p for p in PUSH if p[2]-p[1]>8]);log('slip lanes',len(SR),SR);log('signals',len(sigs),'osm covered',used,'of',sum(DOM.contains(o) for o in osm))
 # 좌회전 대기 차로: 정지선 앞에서 길이 양쪽으로 1.5 m씩 넓어지고 중앙선이 옆으로 비켜난다
 BH=1.5
 for e in edges:
@@ -802,21 +814,23 @@ for e in edges:
     if 'lw' not in e: e['lw']=e['w']/2 if e['dir']==0 else e['w']
 CUT=None
 # 좌회전 유도선: 차가 도는 길과 같은 식(직선-곡선-직선)으로 그리고, 횡단보도 위에는 그리지 않는다
-def gpath(p0,d0,p1,d1):
+def gpath(p0,d0,p1,d1,kk=0):
     X=d0[0]*d1[1]-d0[1]*d1[0];x,z=p1[0]-p0[0],p1[1]-p0[1];A_=(x*d1[1]-z*d1[0])/(X or 1);B_=-(x*d0[1]-z*d0[0])/(X or 1);T=[]
     ok=abs(X)>.3 and A_>1.5 and B_>1.5;q0,q1=p0,p1
     if ok:
         c=min(A_,B_,30*math.tan(math.atan2(abs(X),d0[0]*d1[0]+d0[1]*d1[1])/2));q0=(p0[0]+d0[0]*(A_-c),p0[1]+d0[1]*(A_-c));q1=(p1[0]-d1[0]*(B_-c),p1[1]-d1[1]*(B_-c));k=c*.57
         if A_-c>.5: T.append(p0)
     else: k=math.dist(p0,p1)*.39
-    for t in np.linspace(0,1,17): c_=((1-t)**3,3*t*(1-t)**2,3*t*t*(1-t),t**3);T.append(tuple(c_[0]*q0[i]+c_[1]*(q0[i]+d0[i]*k)+c_[2]*(q1[i]-d1[i]*k)+c_[3]*q1[i] for i in(0,1)))
+    k1=k2=k
+    if ok and kk: q0,q1,T,k1,k2,c=p0,p1,[],A_*kk,B_*kk,B_ # 마주 보는 좌회전과 떨어지도록 정지선부터 완만하게 돈다
+    for t in np.linspace(0,1,17): c_=((1-t)**3,3*t*(1-t)**2,3*t*t*(1-t),t**3);T.append(tuple(c_[0]*q0[i]+c_[1]*(q0[i]+d0[i]*k1)+c_[2]*(q1[i]-d1[i]*k2)+c_[3]*q1[i] for i in(0,1)))
     if ok and B_-c>.5: T.append(p1)
     return T
-ng=nc_=nk_=0;GD=C.defaultdict(list)
+ng=nc_=nk_=0;GD=C.defaultdict(list);LTK=C.defaultdict(list)
 for sid,(cx,cz,ap) in enumerate(sigs):
     for j,at_b,ph,off,mv,lm_,bay in ap:
         e=edges[j]
-        if not mv&1 or e['link'] or e['hi']>.06 or (lm_&7)not in(1,3): continue
+        if not mv&1 or e['link'] or e['hi']>.06 or (lm_&7)not in(1,3,7): continue
         d_=e['L'].length-off if at_b else off;a=e['L'].interpolate(d_).coords[0];b=e['L'].interpolate(d_+(-3 if at_b else 3)).coords[0];l=math.dist(a,b);dx,dz=(a[0]-b[0])/l,(a[1]-b[1])/l
         o=.1 if bay else(-e['w']/2+.4+e['lw']/2 if e['dir'] else .2+e['lw']/2);p0=(a[0]-dz*o,a[1]+dx*o);best=None
         for k,kb,an in SL[sid]:
@@ -834,9 +848,40 @@ for sid,(cx,cz,ap) in enumerate(sigs):
         # 좌회전 차로의 왼쪽 끝부터 오른쪽 끝까지, 차로 경계마다 들어갈 차로의 경계로 이어 준다
         def ein(k): return ([-1.3,.2+BH]+[.2+BH+q*e['lw'] for q in range(1,9)])[k] if bay else(-e['w']/2+.4+k*e['lw'] if e['dir'] else .2+v0+k*e['lw'])
         eo=lambda k:-f['w']/2+.4+k*f['lw'] if f['dir'] else .2+BH*bayv(f,q_)+k*f['lw']
-        pt=lambda o1,o2:LineString(gpath((a[0]-dz*o1,a[1]+dx*o1),(dx,dz),(c[0]-u[1]*o2,c[1]+u[0]*o2),u))
+        pt=lambda o1,o2,kk=0,a=a,c=c,u=u,dx=dx,dz=dz:LineString(gpath((a[0]-dz*o1,a[1]+dx*o1),(dx,dz),(c[0]-u[1]*o2,c[1]+u[0]*o2),u,kk))
+        mk=lambda kk,pt=pt,n=nl_,ei=[ein(k) for k in range(nl_+1)],eo_=[eo(k) for k in range(nl_+1)]:(pt((ei[0]+ei[1])/2,(eo_[0]+eo_[1])/2,kk),[pt(ei[k],eo_[k],kk) for k in range(n+1)])
+        LTK[sid].append([j,at_b,ph,mk,math.atan2(dz,dx),0,False])
+        if lm_&7==7: continue
         mid=pt((ein(0)+ein(1))/2,(eo(0)+eo(1))/2);GD[sid].append((mid,ph,[pt(ein(k),eo(k)) for k in range(nl_+1)],e['n']+bay,(e,at_b,off,(ein(0)+ein(1))/2)));ng+=1
+# 마주 보는 좌회전끼리: 폭까지 겹치지 않는 가장 자연스러운 곡선을 고르고, 안 되면 신호를 나눠 따로 돌게 한다
+SHAPE={};nb_=ns_=0
+def band(mk,kk): ed=mk(kk)[1];return shapely.make_valid(Polygon(list(ed[0].coords)+list(ed[-1].coords)[::-1]))
+def rad(mk,kk): # 가장 급한 곳의 반지름
+    p=np.array(mk(kk)[0].coords);d=np.diff(p,axis=0);l=np.hypot(*d.T);h=np.arctan2(d[:,1],d[:,0]);t=np.abs((np.diff(h)+np.pi)%(2*np.pi)-np.pi);return float(min((l[1:]+l[:-1])/2/np.maximum(t,1e-3)))
+for sid,q_ in LTK.items():
+    for t in q_: # 너무 급하게 꺾이는 곳은 완만한 모양으로
+        if rad(t[3],0)<5:
+            k=max((.6,.5,.4,.33),key=lambda k:rad(t[3],k))
+            if rad(t[3],k)>rad(t[3],0)+.4: t[5]=k
+        if rad(t[3],t[5])<4: log('  tight',sid,edges[t[0]]['name'],round(rad(t[3],0),1),t[5],round(rad(t[3],t[5]),1))
+    for i,a_ in enumerate(q_):
+        for b_ in q_[:i]:
+            if a_[2]!=b_[2] or math.cos(a_[4]-b_[4])>-.6: continue
+            gap=lambda x,y:band(a_[3],x).distance(band(b_[3],y)) or -band(a_[3],x).intersection(band(b_[3],y)).area
+            if gap(a_[5],b_[5])>1: continue
+            nb_+=1;best=max(((gap(k,k)>.25)*(10+20*min(1,gap(k,k))+min(rad(a_[3],k),rad(b_[3],k),7)+k) or gap(k,k)/100,k) for k in(.6,.55,.5,.45,.4,.35,.3));a_[5]=b_[5]=best[1]
+            if best[0]<10: ns_+=1;a_[6]=b_[6]=True;log('  split',sid,round(gap(best[1],best[1]),1))
+    for t in q_:
+        if t[5]: SHAPE[sid,t[0],t[1]]=round(t[5]*100)+(100 if t[6] else 0)
+log('left pairs overlapping',nb_,'still',ns_)
 for sid,gs in GD.items():
+    # 바꾼 곡선으로 유도선을 다시 만든다. 신호를 나눈 곳은 한쪽만 그린다
+    n_=[]
+    for g in gs:
+        t=next(t for t in LTK[sid] if (edges[t[0]] is g[4][0] and t[1]==g[4][1]))
+        if t[5]: m_,ed_=t[3](t[5]);g=(m_,g[1],ed_,*g[3:])
+        n_.append((g,t))
+    sp=[g for g,t in n_ if t[6]];gs=[g for g,t in n_ if not t[6] or g is max(sp,key=lambda x:x[0].length)]
     Z=[]
     for j,at_b,an in SL[sid]:
         e=edges[j]
@@ -1070,9 +1115,9 @@ for b in B:
         wx[k]=(mx_+nx_*5.5,mz_+nz__*5.5);k+=1
 bf=shapely.dwithin(road,shapely.points(wx),4.5);log('street walls',int(bf.sum()),'of',nw);put('bf',bf.astype(np.uint8))
 sg=[];sa=[]
-for x,z,ap in sigs:
+for sid_,(x,z,ap) in enumerate(sigs):
     sg+=[x,z,len(sa)//8,len(ap)]
-    for j,at_b,ph,off,mv,lm_,bay in ap: sa+=[j,int(at_b),ph,off,mv,lm_,bay,0]
+    for j,at_b,ph,off,mv,lm_,bay in ap: sa+=[j,int(at_b),ph,off,mv,lm_,bay,SHAPE.get((sid_,j,at_b),0)]
 put('rz',RM);put('xw',np.array([v for t in XW for v in t],np.float32));put('nc',np.array([NC.get(n,-1) for n in A],np.int32))
 put('by',np.array([v for i,e in enumerate(edges) for b in e['bay'] for v in(i,int(b[0]),b[1],b[2],b[3])],np.float32))
 put('sg',np.array(sg,np.float32));put('sa',np.array(sa,np.float32))
