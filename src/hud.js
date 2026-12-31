@@ -16,7 +16,7 @@ export function drawGauge(c, s) {
   g.textAlign = 'center'; 'PRND'.split('').forEach((k, i) => { const x = 318 + i * 44, on = k === s.gear; if (on) { g.fillStyle = '#ff7a1a'; g.fillRect(x - 18, 148, 36, 38); } g.font = '30px DoHyeonS'; g.fillStyle = on ? '#160a02' : '#7f8cc6'; g.fillText(k === 'D' && on ? 'D' + (s.g + 1) : k, x, 177); });
   const tri = (x, d, on) => { g.fillStyle = on ? '#3dff9a' : '#222d60'; g.beginPath(); g.moveTo(x + d * 24, 42); g.lineTo(x, 24); g.lineTo(x, 60); g.fill(); }; tri(296, -1, s.L); tri(472, 1, s.R);
   g.font = '500 17px PlexKR'; const t = (x, w, on, c) => { g.fillStyle = on ? c : '#2b3770'; g.fillText(w, x, 48); }; t(352, s.high ? '상향등' : '전조등', s.lights, s.high ? '#4f8dff' : '#7fd0ff'); t(422, '사이드', s.hand, '#ff5a45');
-  g.fillStyle = '#8f9cd4'; g.font = '500 17px PlexKR'; g.fillText((s.odo / 1000).toFixed(1) + ' km' + (s.dmg ? '   차 상태 ' + Math.ceil(s.cond) + '%' : ''), 384, 214);
+  g.fillStyle = '#8f9cd4'; g.font = '500 17px PlexKR'; if (s.cruise) g.fillStyle = '#ffb45c'; const mm = Math.floor((s.tt || 0) / 60), av = s.tt > 1 ? s.odo / s.tt * 3.6 : 0; g.fillText((s.cruise ? `크루즈 ${s.cruise} km/h` : s.disp === 1 ? `주행 ${mm}분 ${Math.floor((s.tt || 0) % 60)}초` : s.disp === 2 ? `평균 ${av.toFixed(0)} km/h` : (s.odo / 1000).toFixed(1) + ' km') + (s.dmg ? '   차 상태 ' + Math.ceil(s.cond) + '%' : ''), 384, 214);
 }
 export class MiniMap {
   constructor(roads, dom, c) {
@@ -35,5 +35,7 @@ export class Sound {
     this.hg = a.createGain(); this.hg.gain.value = 0; this.hg.connect(this.m); for (const q of [415, 523]) { const o = a.createOscillator(); o.type = 'square'; o.frequency.value = q; o.connect(this.hg); o.start(); }
   }
   up(car, mute, horn) { if (!this.a) return; const t = this.a.currentTime, r = car.rpm; this.m.gain.setTargetAtTime(mute ? 0 : .5, t, .05); for (const [o, k] of this.o) o.frequency.setTargetAtTime(Math.max(12, r / 30 * k), t, .03); this.f.frequency.setTargetAtTime(150 + r * .11 + (car.te || 0) * 620, t, .05); const sf = car.sh < 1 ? .55 : 1; this.eg.gain.setTargetAtTime(r > 200 ? (.055 + (car.te || 0) * .15 + r * 4e-6) * sf : 0, t, .05); const jolt = Math.min(1, Math.abs(car.vy || 0) * 3); const s = Math.abs(car.v); this.ng.gain.setTargetAtTime(Math.min(.16, s * .0045) + jolt * Math.min(.2, s * .05) + Math.min(.25, (car.slip || 0) * .6), t, .08); this.nf.frequency.setTargetAtTime(car.slip > .1 ? 1300 : 350 + s * 14, t, .08); this.hg.gain.setTargetAtTime(horn ? .11 : 0, t, .01); }
+  /** 방향지시등: 켜질 때 '똑', 꺼질 때 '딱' */
+  blink(on) { this.tick(on ? 1250 : 900, .5, .045); this.tick(on ? 2600 : 1900, .22, .02); }
   tick(f, v = .1, d = .03) { if (!this.a) return; const o = this.a.createOscillator(), g = this.a.createGain(), t = this.a.currentTime; o.frequency.value = f; g.gain.setValueAtTime(v, t); g.gain.exponentialRampToValueAtTime(.001, t + d); o.connect(g).connect(this.m); o.start(t); o.stop(t + d); }
 }

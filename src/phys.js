@@ -35,7 +35,7 @@ export class Car {
   drive(h, inp) {
     const on = this.engine, drv = this.gear === 'D' || this.gear === 'R'; let we = this.we;
     this.te += ((on ? inp.thr : 0) - this.te) * Math.min(1, h / .1); const rpm = we * 9.549, th = 1 - Math.pow(1 - this.te, 1.5);
-    let T = -(14 + we * .055) * (1 - th); if (on) { T += th * tmax(rpm) * (this.cond > 30 ? 1 : .55); if (rpm < 760) T += Math.min(90, (760 - rpm) * .9); } else T -= 25;
+    let T = -(14 + we * .055) * (1 - th); if (on) { T += th * tmax(rpm) * (this.cond > 30 ? 1 : .55); if (rpm < 760) T += Math.min(90, (760 - rpm) * .9); } else T -= 25; if (inp.eb && on && drv && this.te < .05 && rpm > 1200) T -= 32;
     if (!drv) { T -= we * .01; this.we = Math.max(0, we + T / JE * h); if (rpm > 4200 && th > .1) this.we = Math.min(this.we, 440); this.rpm = this.we * 9.549; return 0; }
     this.eng = Math.min(1, (this.eng || 0) + h / .45); // 단이 물리는 시간
     const dir = this.gear === 'R' ? -1 : 1, R = this.ratio(), wt = Math.max(0, this.u * dir) / WR * R * FINAL;
@@ -43,10 +43,12 @@ export class Car {
     const sr = we > 5 ? wt / we : 1; let tp, tr = 1;
     if (sr <= 1) { tp = .00305 * we * we * (sr < .86 ? 1 - .22 * sr : .811 * (1 - sr) / .14); tr = 1.95 - .95 * Math.min(1, sr / .86); } else tp = -.0022 * we * we * Math.min(1, (sr - 1) * 3.5);
     if (!on) tp *= .3;
-    const want = this.gear === 'D' && this.g >= 2 && this.u > 11 && this.te < .85 && this.sh >= 1 ? 1 : 0; this.lock += clamp(want - this.lock, -h / .12, h / .5);
+    const want = inp.eb && this.gear === 'D' && this.u > 4 && this.sh >= 1 ? 1 : this.gear === 'D' && this.g >= 2 && this.u > 11 && this.te < .85 && this.sh >= 1 ? 1 : 0; this.lock += clamp(want - this.lock, -h / .12, h / .5);
     const tl = clamp((we - wt) * 7, -260, 260) * this.lock;
     this.we = clamp(we + (T - tp * this.eng - tl) / JE * h, on ? 45 : 0, 690); this.rpm = this.we * 9.549;
-    if (this.gear === 'D') { // 변속 시점: 살살 밟으면 일찍, 깊이 밟으면 늦게
+    if (this.gear === 'D' && inp.eb) { // 엔진 브레이크: 회전수가 허락하는 만큼 낮은 단으로 내려 버틴다
+      this.hold -= h; const n = wt * 9.549; if (this.sh >= 1 && this.hold <= 0) { if (this.g > 0 && n * RATIO[this.g - 1] / RATIO[this.g] < 3700) this.shift(this.g - 1); else if (n > 5600 && this.g < 5) this.shift(this.g + 1); }
+    } else if (this.gear === 'D') { // 변속 시점: 살살 밟으면 일찍, 깊이 밟으면 늦게
       this.hold -= h; const n = wt * 9.549, q = this.te; if (this.sh >= 1 && this.hold <= 0) {
         const up = 1750 + q * 1050 + q * q * q * 3050, dn = 1050 + q * 700 + q * q * 900; if (this.g < 5 && n > up && !(inp.brk > .1)) this.shift(this.g + 1);
         else if (this.g > 0) { const nd = n * RATIO[this.g - 1] / RATIO[this.g]; if (n < dn && nd < up * .9 || q > .88 && nd < 5000) this.shift(this.g - 1); }

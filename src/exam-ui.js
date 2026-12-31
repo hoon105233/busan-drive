@@ -9,8 +9,8 @@ const EX = [{ n: '기능시험 보기', d: '2종 보통 자동, 80점 이상이�
 /** 면허시험·주차 연습 화면: 메뉴, 장면 바꾸기, 결과표, 후방 카메라, 위에서 보기 */
 export class ExamMode {
   constructor(g) {
-    this.g = g; this.on = false; this.hand = false; this.top = true; try { this.rec = JSON.parse(localStorage.getItem('busan-drive-exam') || '{}'); } catch { this.rec = {}; }
-    const { act, st, S } = g; Object.assign(act, { belt: () => this.on && this.x.setBelt(), haz: () => { if (this.on) st.haz = !st.haz; }, wiper: () => { if (this.on) this.x.wip = !this.x.wip; }, high: () => { if (this.on) this.x.high = !this.x.high; }, pbrake: () => { this.hand = this.on && !this.hand; } });
+    this.g = g; this.on = false; this.top = true; try { this.rec = JSON.parse(localStorage.getItem('busan-drive-exam') || '{}'); } catch { this.rec = {}; }
+    const { S } = g; this.buildDash();
     for (const b of $$('#tabs button')) b.onclick = () => { S.tab = b.dataset.t; g.save(); g.syncMenu(); };
   }
   sync() {
@@ -20,37 +20,40 @@ export class ExamMode {
     const L = tab === 'exam' ? EX : PARK, key = tab === 'exam' ? 'exam' : 'park'; ul.replaceChildren(); L.forEach((o, i) => { const li = document.createElement('li'), b = document.createElement('button'), s = document.createElement('small'); let d = o.d; if (tab === 'exam' && !i && this.rec.best !== undefined) d += ` · 최고 ${this.rec.best}점${this.rec.pass ? ' 합격' : ''}`; if (tab === 'park') { const r = this.rec['p' + i + (i ? '-' + S.plevel : '')]; if (r) d += ' · ' + '★'.repeat(r); } b.textContent = o.n; s.textContent = d; b.append(s); b.setAttribute('aria-pressed', S[key] === i); b.onclick = () => { S[key] = i; save(); syncMenu(); }; li.append(b); ul.append(li); });
     if (tab === 'park' && S.park) { const li = document.createElement('li'); li.className = 'lvl'; LEVELS.forEach((t, i) => { const b = document.createElement('button'); b.textContent = t; b.setAttribute('aria-pressed', S.plevel === i); b.onclick = () => { S.plevel = i; save(); syncMenu(); }; li.append(b); }); ul.append(li); }
   }
-  build() {
-    const { scene, cock, st } = this.g; this.course = new Course(scene); this.map = new CourseMap($('#map'));
-    this.x = new Exam(this.course, { toast: this.g.toast, say: (m) => this.say(m), tone: (k) => this.tone(k), done: (r) => { clearTimeout(this.rt); this.rt = setTimeout(() => this.on && this.result(r), r.kind === 'park' ? 900 : 1800); } });
+  buildDash() {
+    const { cock } = this.g;
     // 운전석에 다는 것: 와이퍼, 돌발등, 후방 카메라 화면
     const dk = objMat({ side: THREE.DoubleSide }), add = this.dash = new THREE.Group(); this.arms = [[-.58, .6], [.12, .56]].map(([x, l]) => { const p = new THREE.Group(), a = new THREE.Group(); p.position.set(x, .93, -1.19); p.rotation.x = .98; a.add(new THREE.Mesh(new Boxes().box(0, l / 2, 0, .012, l, .012, '#0b0d12').box(0, l * .62, -.006, .02, l * .72, .01, '#14171d').geo(), dk)); p.add(a); add.add(p); return a; });
     this.lampM = new THREE.Mesh(new Boxes().box(.0, .975, -.8, .16, .07, .06, '#ff2a1c').geo(), glowMat()); add.add(this.lampM, new THREE.Mesh(new Boxes().box(0, .935, -.8, .19, .02, .08, '#14171d').geo(), dk));
     this.rrt = new THREE.WebGLRenderTarget(320, 176, { depthBuffer: true, stencilBuffer: true }); const q = this.rearQ = new THREE.Mesh(new THREE.PlaneGeometry(.305, .168), new THREE.MeshBasicMaterial({ map: this.rrt.texture })); q.position.set(.12, .9, -.7065); const uv = q.geometry.attributes.uv; for (let i = 0; i < 4; i++) uv.setX(i, 1 - uv.getX(i)); add.add(q);
     this.rcam = new THREE.PerspectiveCamera(82, 320 / 176, .1, 200); this.rcam.rotation.order = 'YXZ'; this.rcam.layers.enable(1); cock.g.add(add);
-    const n = 14, ln = this.guideL = new THREE.LineSegments(new THREE.BufferGeometry(), new THREE.LineBasicMaterial({ vertexColors: true, depthTest: false })); ln.geometry.setAttribute('position', new THREE.BufferAttribute(new Float32Array(n * 4 * 3 + 36), 3)); ln.geometry.setAttribute('color', new THREE.BufferAttribute(new Float32Array(n * 4 * 3 + 36), 3)); ln.frustumCulled = false; ln.renderOrder = 20; ln.visible = false; this.course.scene.add(ln); this.gn = n;
+    this.lampM.visible = this.rearQ.visible = false; this.wt = 0;
+  }
+  /** 와이퍼: 끄면 제자리로 돌아온 뒤 멈춘다 */
+  wipe(dt) { const w = this.wt % 1; this.wt = this.g.st.wip || w > .02 && w + dt * .85 < 1 ? w + dt * .85 : 0; const a = (1 - Math.cos((this.wt % 1) * Math.PI * 2)) / 2; for (const m of this.arms) m.rotation.z = -1.5 + a * 1.75; }
+  build() {
+    const { scene } = this.g; this.course = new Course(scene); this.map = new CourseMap($('#map'));
+    this.x = new Exam(this.course, { toast: this.g.toast, say: (m) => this.say(m), key: this.g.key, tone: (k) => this.tone(k), done: (r) => { clearTimeout(this.rt); this.rt = setTimeout(() => this.on && this.result(r), r.kind === 'park' ? 900 : 1800); } });
+    const n = 14, q = n * 2 + 3, ln = this.guideL = new THREE.Mesh(new THREE.BufferGeometry(), new THREE.MeshBasicMaterial({ vertexColors: true, depthTest: false, side: THREE.DoubleSide })), ix = []; for (let i = 0; i < q; i++) ix.push(i * 4, i * 4 + 1, i * 4 + 2, i * 4, i * 4 + 2, i * 4 + 3);
+    for (const k of ['position', 'color']) ln.geometry.setAttribute(k, new THREE.BufferAttribute(new Float32Array(q * 12), 3)); ln.geometry.setIndex(ix); ln.frustumCulled = false; ln.renderOrder = 20; ln.visible = false; this.course.scene.add(ln); this.gn = n;
     this.ocam = new THREE.OrthographicCamera(-9, 9, 9, -9, 1, 60); this.ocam.layers.enable(1);
   }
   enter() {
-    const { S, st, car, cock, model } = this.g; if (!this.course) this.build(); this.on = true; this.hand = false; this.g.clear(); this.hist = [];
-    car.roads = this.course.roads; this.home ||= model.group.parent; this.course.scene.add(model.group); document.body.classList.add('examing'); this.dash.visible = true; $('#result').hidden = true; this.top = S.tab === 'park'; st.time = this.g.time();
+    const { S, st, car, cock, model } = this.g; if (!this.course) this.build(); this.on = true; this.g.clear(); this.hist = [];
+    car.roads = this.course.roads; this.home ||= model.group.parent; this.course.scene.add(model.group); document.body.classList.add('examing'); $('#result').hidden = true; this.top = S.tab === 'park'; st.time = this.g.time();
     this.x.begin(S.tab === 'park' ? 'park' : S.exam ? 'course' : 'exam', car, st, { type: S.park, level: S.park ? S.plevel : 1, dark: S.time !== 'day' }); this.course.update(0, st.time, null); $('#guide').textContent = '';
   }
-  leave() { clearTimeout(this.rt); $('#result').hidden = true; if (!this.on) return; const { car, model, roads, st } = this.g; this.on = false; this.hand = false; $('#limit').style.display = ''; st.haz = st.high = false; st.sig = 0; car.roads = roads; car.pf = null; car.surf = null; this.home.add(model.group); document.body.classList.remove('examing'); this.dash.visible = false; $('#topv').style.display = 'none'; $('#guide').textContent = ''; try { speechSynthesis.cancel(); } catch { } }
+  leave() { clearTimeout(this.rt); $('#result').hidden = true; if (!this.on) return; const { car, model, roads, st } = this.g; this.on = false; $('#limit').style.display = ''; st.haz = st.high = false; st.sig = 0; car.roads = roads; car.pf = null; car.surf = null; this.home.add(model.group); document.body.classList.remove('examing'); this.lampM.visible = this.rearQ.visible = false; $('#topv').style.display = 'none'; $('#guide').textContent = ''; try { speechSynthesis.cancel(); } catch { } }
   get frozen() { return this.on && !!this.x.over; }
   back() { this.x.back(); this.g.clear(); }
-  key(c) {
-    if (!this.on) return false; const { act } = this.g; if (this.x.over) return true; const k = { KeyB: 'belt', KeyV: 'wiper', KeyU: 'high', KeyT: 'haz' }[c]; if (k) { act[k](); return true; } if (c === 'KeyY') { this.top = !this.top; return true; } return false;
-  }
   say(m) { const { S } = this.g; if (!S.sound || !S.voice || !window.speechSynthesis) return; try { const u = new SpeechSynthesisUtterance(m); u.lang = 'ko-KR'; u.rate = 1.05; const v = speechSynthesis.getVoices().find((x) => x.lang.replace('_', '-').startsWith('ko')); if (v) u.voice = v; if (speechSynthesis.pending) speechSynthesis.cancel(); speechSynthesis.speak(u); } catch { } }
   tone(k) { if (!this.g.S.sound) return; const T = { ok: [[880, .12, .12], [1320, .12, .18, 120]], bad: [[330, .2, .16], [247, .2, .3, 150]], siren: [[960, .2, .22], [720, .2, .24, 230]], pass: [[660, .16, .15], [880, .16, .15, 150], [1320, .16, .4, 300]], fail: [[392, .2, .25], [262, .2, .5, 240]] }[k] || []; for (const [f, v, d, w] of T) w ? setTimeout(() => this.g.snd.tick(f, v, d), w) : this.g.snd.tick(f, v, d); }
   update(dt) {
-    const { car, st, inp } = this.g; st.time = this.g.time(); this.x.update(dt, inp, !$('#touch').hidden); st.high = st.lights && this.x.high; this.course.update(dt, st.time, car);
-    this.wt = this.x.wip || this.wt % 1 > .02 ? (this.wt || 0) + dt * .85 : 0; const a = (1 - Math.cos((this.wt % 1) * Math.PI * 2)) / 2; for (const m of this.arms) m.rotation.z = -1.5 + a * 1.75; this.lampM.visible = this.x.lampOn && st.time * 4 % 1 < .6;
+    const { car, st, inp } = this.g; st.time = this.g.time(); this.x.update(dt, inp, !$('#touch').hidden); this.course.update(dt, st.time, car);
+    this.lampM.visible = this.x.lampOn && st.time * 4 % 1 < .6;
   }
   ui() {
     const { x } = this, { car, S } = this.g; this.map.draw(car.x, car.z, car.th); $('#rname').textContent = x.title; const l = $('#limit'); l.textContent = 20; l.style.display = x.kind === 'park' ? 'none' : ''; l.classList.toggle('over', Math.abs(car.v) * 3.6 > 20.6 && !x.inAcc); $('#score').textContent = x.kind === 'park' ? `${clock(x.t)} · ${x.type ? '부딪힘' : '실수'} ${x.hits}` : x.ph === 'ready' ? '100점에서 시작해요' : `${x.score}점 · 남은 시간 ${clock(LIMIT + x.overT - x.t)}`; const g = $('#guide'); if (g.textContent !== x.guide) g.textContent = x.guide;
-    for (const [a, v] of [['belt', x.belt], ['haz', this.g.st.haz], ['wiper', x.wip], ['high', x.high], ['pbrake', this.hand]]) $(`#tb3 [data-a=${a}]`).classList.toggle('on', !!v);
   }
   render() {
     const { r, cam, cock, car, st, S, model, inp } = this.g, sc = this.course.scene, ck = S.view === 'cockpit', gl = r.getContext(); this.f = (this.f || 0) + 1;
@@ -68,9 +71,9 @@ export class ExamMode {
   /** 후방 카메라: 핸들에 따라 휘는 안내선을 겹친다 */
   rear(r, sc, car, inp, model) {
     const c = this.rcam, s = Math.sin(car.th), k = Math.cos(car.th), at = (rt, f) => [car.x + s * f + k * rt, car.z - k * f + s * rt]; const [x, z] = at(0, -2.34); c.position.set(x, car.y + .98, z); c.rotation.set(-.62, -car.th + Math.PI, 0); c.updateMatrixWorld();
-    const P = this.guideL.geometry.attributes.position, C = this.guideL.geometry.attributes.color, d = inp.steer * .6, cu = Math.tan(d) / 2.7; let i = 0; const put = (a, b, col) => { for (const q of [a, b]) { P.setXYZ(i, q[0], car.y + .03, q[1]); C.setXYZ(i++, ...col); } };
-    const pt = (side, q) => { const l = 1.02 + q, a = -cu * l, f = Math.abs(cu) < 1e-3 ? [0, -l] : [(1 - Math.cos(a)) / cu, Math.sin(a) / cu]; return at(f[0] + side * Math.cos(a), -1.32 + f[1] + side * Math.sin(a) * 1); }; // 뒷바퀴 축을 중심으로 도는 길
-    const R = [1, .2, .15], Y = [1, .8, .2], G = [.3, 1, .5]; for (const e of [-.95, .95]) for (let j = 0; j < this.gn; j++) { const a = .1 + j * .28, b = a + .28; put(pt(e, a), pt(e, b), a < .6 ? R : a < 1.7 ? Y : G); } for (const [q, col] of [[.5, R], [1.5, Y], [3, G]]) put(pt(-.95, q), pt(.95, q), col); while (i < P.count) put([0, 0], [0, 0], R); P.needsUpdate = C.needsUpdate = true;
+    const P = this.guideL.geometry.attributes.position, C = this.guideL.geometry.attributes.color, d = inp.steer * .6, cu = Math.tan(d) / 2.7; let i = 0; const put = (a, b, col, w) => { const l = Math.hypot(b[0] - a[0], b[1] - a[1]) || 1, nx = -(b[1] - a[1]) / l * w, nz = (b[0] - a[0]) / l * w; for (const [q, m] of [[a, 1], [a, -1], [b, -1], [b, 1]]) { P.setXYZ(i, q[0] + nx * m, car.y + .03, q[1] + nz * m); C.setXYZ(i++, ...col); } };
+    const pt = (side, q) => { const a = -cu * q, f = Math.abs(cu) < 1e-3 ? [0, -q] : [(1 - Math.cos(a)) / cu, Math.sin(a) / cu]; return at(f[0] + side * Math.cos(a) - 1.02 * Math.sin(a), -1.32 + f[1] - side * Math.sin(a) - 1.02 * Math.cos(a)); }; // 뒤로 q만큼 갔을 때 뒷범퍼 모서리 자리
+    const R = [1, .2, .15], Y = [1, .8, .2], G = [.3, 1, .5]; for (const e of [-.95, .95]) for (let j = 0; j < this.gn; j++) { const a = .1 + j * .28, b = a + .28; put(pt(e, a), pt(e, b), a < .6 ? R : a < 1.7 ? Y : G, .035); } for (const [q, col] of [[.5, R], [1.5, Y], [3, G]]) put(pt(-.95, q), pt(.95, q), col, .03); P.needsUpdate = C.needsUpdate = true;
     model.group.visible = false; this.guideL.visible = true; r.setRenderTarget(this.rrt); r.clear(); r.render(sc, c); r.setRenderTarget(null); this.guideL.visible = false;
   }
   result(r) {
