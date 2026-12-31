@@ -135,9 +135,14 @@ for i in cand:
         for k,r in e['lv']:
             if k<=0: continue
             a,b=max(r[0],0),min(r[1],L[i].length)
-            for d in np.arange(a+8,b-7,8) if b-a>16 else ([(a+b)/2] if b>a else []):
-                q=L[i].interpolate(d); h={1:7,2:14,3:21}[k]
-                if e['name']=='광안대로' and zs0<q.y<zs1: h={1:18,2:25,3:25}[k]
+            def cont(n,i): # 다리가 다음 도로로 이어지는가
+                return any(j!=i and any(k2==k and (r2[0]<2 if edges[j]['a']==n else r2[1]>L[j].length-2) for k2,r2 in edges[j]['lv']) for j in A[n])
+            tr_=min(75,(b-a)*.35)
+            if a>2 or not cont(e['a'],i): a+=tr_
+            if b<L[i].length-2 or not cont(e['b'],i): b-=tr_
+            for d in np.arange(a+8,b-7,1) if b-a>16 else ([(a+b)/2] if b>a else []):
+                q=L[i].interpolate(d); h={1:7,2:13.5,3:19}[k]
+                if e['name']=='광안대로': t_=min(max(min(q.y-zs0,zs1-q.y)/330+.5,0),1); h+={1:11,2:11,3:4}[k]*t_*t_*(3-2*t_)
                 need.append((i,d,h))
     else:
         for j in tr.query(L[i]):
@@ -146,8 +151,9 @@ for i in cand:
             for q in getattr(L[i].intersection(L[j]),'geoms',[L[i].intersection(L[j])]):
                 if q.geom_type!='Point': continue
                 d=L[i].project(q);k=lvl(e,d);kj=lvl(edges[j],L[j].project(q))
-                if k>kj and edges[j]['cls']!='service':
-                    for dd in(-edges[j]['w'],0,edges[j]['w']): need.append((i,min(max(d+dd,0),L[i].length),6.2*(k-max(kj,0))))
+                if k>kj and edges[j]['cls'] in MAIN and L[i].length>150: # 짧은 다리를 억지로 올리면 둔덕이 되므로 평지로 둔다
+
+                    for dd in np.linspace(-edges[j]['w'],edges[j]['w'],15): need.append((i,min(max(d+dd,0),L[i].length),6.2*(k-max(kj,0))))
 log('height targets',len(need))
 S=.055
 # node distances via dijkstra on heights (max-envelope)
@@ -163,26 +169,104 @@ while pq:
     for j in A[n]:
         e=edges[j]; o=e['b'] if e['a']==n else e['a']; push(o,h-S*L[j].length)
 bad=C.Counter()
+# 도로망 전체를 3 m 간격 점으로 이어 놓고 함께 부드럽게 한다(교차점에서도 끊기지 않음)
+ST=3; raised=[i for i,e in enumerate(edges) if H[e['a']]>0 or H[e['b']]>0 or i in byE]; rs=set(raised)
+act=set(raised)
+for _ in range(3):
+    for i in list(act):
+        for n in(edges[i]['a'],edges[i]['b']):
+            for j in A[n]:
+                if edges[j]['cls']=='trunk' or edges[j]['link']: act.add(j)
+vid={};val=[];samp={}
+def vn(n):
+    if n not in vid: vid[n]=len(val);val.append(max(0,H[n]))
+    return vid[n]
+nb=[]
+for i in act:
+    e=edges[i];LL=L[i].length;k=max(1,round(LL/ST));ds=np.linspace(0,LL,k+1);ha,hb=H[e['a']],H[e['b']]
+    ys=np.maximum(0,np.maximum(ha-S*ds,hb-S*(LL-ds)))
+    if byE[i]:
+        T_=np.array(byE[i]);ys=np.maximum(ys,(T_[:,1][None]-S*np.abs(ds[:,None]-T_[:,0][None])).max(1))
+    ids=[vn(e['a'])]
+    for y in ys[1:-1]: ids.append(len(val));val.append(float(y))
+    ids.append(vn(e['b']));samp[i]=(ds,ids);h_=LL/k
+    for p,q in zip(ids,ids[1:]): nb.append(0)
+pin=np.zeros(len(val),bool)
+for n,v in vid.items():
+    if any(j not in act for j in A[n]): pin[v]=H[n]<=0
+val=np.array(val);val=np.array(val)
+# 얇은 판 스플라인: 높이 목표를 지키면서 굽힘을 최소로. 나란히 겹치는 연결로는 같은 높이로 묶는다
+import scipy.sparse as sp
+from scipy.sparse.linalg import spsolve
+rows=[];rhs=[]
+def eq(t,r): rows.append(t);rhs.append(r)
+KS,KT,KN,KE,KP=14,1.2,.15,.012,60
+def ang(e,n):
+    p=e['pts'] if e['a']==n else e['pts'][::-1];q=LineString(p).interpolate(min(12,LineString(p).length));return math.atan2(q.y-p[0][1],q.x-p[0][0])
+def oth(e,n): return e['b'] if e['a']==n else e['a']
+for i in act:
+    ds,ids=samp[i];h0=val[ids];has=bool(byE[i]);T_=np.array(byE[i]) if has else None
+    for p,q in zip(ids,ids[1:]): eq([(p,1.2),(q,-1.2)],0)
+    for p,q,r in zip(ids,ids[1:],ids[2:]): eq([(p,KS),(q,-2*KS),(r,KS)],0)
+    for k,v in enumerate(ids):
+        nd=has and np.abs(T_[:,0]-ds[k]).min()<2
+        w=KN if nd else KE; eq([(v,w)],w*(T_[np.abs(T_[:,0]-ds[k])<3][:,1].max() if nd else h0[k]))
+for n,v in vid.items():
+    if pin[v]: eq([(v,KP)],0)
+    I_=[j for j in A[n] if j in act]
+    for x in range(len(I_)):
+        for y in range(x):
+            i,j=I_[x],I_[y]
+            if math.cos(ang(edges[i],n)-ang(edges[j],n))<-.8:
+                u=samp[i][1][1] if edges[i]['a']==n else samp[i][1][-2];w=samp[j][1][1] if edges[j]['a']==n else samp[j][1][-2];eq([(u,KS),(v,-2*KS),(w,KS)],0)
+def chain(j,n):
+    P=[];ids=[];tot=0;seen=set()
+    while j is not None and j not in seen and tot<260:
+        seen.add(j);e=edges[j];f=e['a']==n
+        if j in act: ds,id_=samp[j]
+        else: ds=np.linspace(0,L[j].length,max(2,int(L[j].length/3)));id_=[-1]*len(ds)
+        o=range(len(ds)) if f else range(len(ds)-1,-1,-1)
+        for k in o:
+            P.append(L[j].interpolate(ds[k]).coords[0]);ids.append((id_[k],e['w']))
+        tot+=L[j].length;m=oth(e,n);a0=ang(e,m);n=m;c=[(math.cos(ang(edges[k],n)-a0),k) for k in A[n] if k not in seen]
+        j=min(c)[1] if c and min(c)[0]<-.8 else None
+    return np.array(P),ids
+ties=set()
+for n in vid:
+    I_=list(A[n])
+    for i in I_:
+        for j in I_:
+            if i==j or i not in act or math.cos(ang(edges[i],n)-ang(edges[j],n))<.75: continue
+            p,a_=chain(i,n);q,b_=chain(j,n)
+            for k in range(len(p)):
+                d=np.hypot(*(q-p[k]).T);m=int(d.argmin())
+                if d[m]>(a_[k][1]+b_[m][1])/2+.6: break
+                if a_[k][0]>=0 and a_[k][0]!=b_[m][0]: ties.add((a_[k][0],b_[m][0]))
+for u,w in ties: eq([(u,KT)]+([(w,-KT)] if w>=0 else []),0)
+ri=[];ci=[];vv=[]
+for r,t in enumerate(rows):
+    for c,w in t: ri.append(r);ci.append(c);vv.append(w)
+M_=sp.csr_matrix((vv,(ri,ci)),shape=(len(rows),len(val)));val=np.maximum(spsolve((M_.T@M_).tocsc(),M_.T@np.array(rhs)),0)
+PF={i:(samp[i][0],val[samp[i][1]]) for i in act}
+import sys
+for i in sorted(PF,key=lambda i:-np.abs(np.diff(PF[i][1])/np.diff(PF[i][0])).max())[:6]: print('  steep',edges[i]['name'],edges[i]['cls'],edges[i]['link'],round(L[i].length),round(float(np.abs(np.diff(PF[i][1])/np.diff(PF[i][0])).max()),3))
+log('height ties',len(ties),'max grade',max(np.abs(np.diff(y)/np.diff(d)).max() for d,y in PF.values()))
+def rdp(ds,ys,xy,ty,tx):
+    keep={0,len(ds)-1};st=[(0,len(ds)-1)]
+    while st:
+        a,b=st.pop()
+        if b-a<2: continue
+        t=(ds[a+1:b]-ds[a])/(ds[b]-ds[a]);ey=np.abs(ys[a]+(ys[b]-ys[a])*t-ys[a+1:b])/ty;p=xy[a][None]+(xy[b]-xy[a])[None]*t[:,None];ex=np.hypot(*(p-xy[a+1:b]).T)/tx
+        m=np.maximum(ey,ex);k=int(m.argmax())
+        if m[k]>1: keep.add(a+1+k);st+=[(a,a+1+k),(a+1+k,b)]
+    return sorted(keep)
 for i,e in enumerate(edges):
-    ha,hb=H[e['a']],H[e['b']]; LL=L[i].length
-    if ha<=0 and hb<=0 and i not in byE:
-        e['y']=[0.]*len(e['pts']);continue
-    ds=set([0,LL]); 
-    d=0
-    for p,q in zip(e['pts'],e['pts'][1:]): ds.add(d);d+=math.dist(p,q)
-    ds|=set(np.linspace(0,LL,max(2,int(LL/10)+1)))
-    ds=sorted(ds);ds=[a for a,b in zip(ds,ds[1:]+[1e9]) if b-a>.5]
-    if LL not in ds: ds[-1]=LL
-    ds[0]=0
-    ys=np.array([max(0,ha-S*d,hb-S*(LL-d),*[h-S*abs(d-k) for k,h in byE[i]]) for d in ds])
-    # soften
-    if len(ys)>4:
-        z=ys.copy()
-        for _ in range(3): z[1:-1]=(z[:-2]+2*z[1:-1]+z[2:])/4
-        ys=z
-    e['pts']=[L[i].interpolate(d).coords[0] for d in ds];e['y']=[round(float(v),2) for v in ys]
-    if max(ys)>1 and e['cls']!='trunk' : bad[(e['name'],e['cls'],round(max(ys)))]+=1
-    e['lv']=[]
+    if i not in act or max(PF[i][1])<.05: e['y']=[0.]*len(e['pts']);continue
+    ds,ys=PF[i];ys=ys.copy();ys[ys<.03]=0
+    xy=np.array([L[i].interpolate(d).coords[0] for d in ds]);k=rdp(ds,ys,xy,.02,.05)
+    e['pts']=[tuple(xy[q]) for q in k];e['y']=[round(float(ys[q]),3) for q in k]
+    if max(ys)>1 and e['cls']!='trunk': bad[(e['name'],e['cls'],round(max(ys)))]+=1
+'q' in sys.argv and sys.exit()
 log('raised non-trunk',len(bad),bad.most_common(14))
 for i,e in enumerate(edges): e['L']=L[i]=LineString(e['pts']); e['hi']=max(e['y'])
 # ---------- junctions / signals
@@ -306,14 +390,19 @@ for d in rd('building'):
     LM={'벡스코 제1전시장':(26,2),'벡스코 제2전시장':(28,2),'벡스코 컨벤션홀':(24,2),'벡스코 오디토리움':(28,2),'Shinsegae':(58,3),'롯데백화점':(60,3),'빅루프':(-1,4),'스몰루프':(-1,4),'시네마운틴':(34,3),'비프힐':(22,3),'누리마루 APEC 하우스':(14,5),'The Bay 101':(12,3),'영상산업센터':(48,1)}
     if nm in LM: h,ty=LM[nm]
     elif g.area>20000 and math.dist((c.x,c.y),P((129.16884,35.16045)))<60: h,ty=30,3
-    elif h<48: continue
+    elif h<48:
+        if g.area<45 or not DOM.contains(c) or g.area>9000: continue
+        r=(math.sin(c.x*12.9+c.y*78.2)*43758.5)%1
+        if h<=0: h=(2+int(r*3.2) if g.area<260 else 3+int(r*4) if g.area<900 else 3+int(r*3))*3.1+.6
+        if g.buffer(-.4).intersects(road): continue
+        ty=6
     else: ty=1 if h>125 else 0
     if ty not in(4,) and road.intersects(g.buffer(-1)): 
         if g.intersection(road).area>.15*g.area or ty<2: continue
     if ty==4:
         if nm=='스몰루프' and any(b[2]==4 and b[5]==nm for b in B): continue
-    g=g.simplify(1.2 if g.area<8000 else 2.5)
-    if g.geom_type!='Polygon' or g.area<60: continue
+    g=g.simplify(1.2 if g.area<8000 else 2.5) if ty!=6 else g.simplify(.9)
+    if g.geom_type!='Polygon' or g.area<(40 if ty==6 else 60): continue
     B.append([hAt(c.x,c.y),h,ty,list(shapely.geometry.polygon.orient(g,1).exterior.coords)[:-1],g,nm])
 cx,cz=P((129.16884,35.16045))
 pod=[b for b in B if math.dist((b[4].centroid.x,b[4].centroid.y),(cx,cz))<60 and b[4].area>20000]
@@ -349,7 +438,7 @@ def poly_layer(g,c,region):
                 add((i,j),vs,ix,c)
 lands=land.simplify(1.5)
 poly_layer(lands,0,land); poly_layer(green.intersection(lands).simplify(.6),1,DOM); poly_layer(forest.intersection(lands).simplify(1),11,DOM)
-poly_layer(sand.simplify(.5),2,DOM); poly_layer(plaza.simplify(.5),3,DOM); poly_layer(side,4,DOM); poly_layer(road,5,DOM)
+poly_layer(sand.simplify(.5),2,DOM); poly_layer(plaza.simplify(.5),3,DOM); poly_layer(side,4,DOM); poly_layer(noholes(unary_union([road.buffer(.24,join_style='mitre').intersection(noholes(unary_union(sw),40))]),0).simplify(.12),15,DOM); poly_layer(road,5,DOM)
 log('ground polys',sum(len(t[0]) for t in tiles.values()))
 # marks: strips along polyline
 elev=[] # elevated marks: list of (verts(x,y,z,u,c), idx)
@@ -435,7 +524,11 @@ def quad(a,b,c,d,col):
     k=len(EV);EV.extend([(*a,0,col),(*b,0,col),(*c,0,col),(*d,0,col)]);EI.extend([k,k+1,k+2,k+2,k+1,k+3])
 pill=[]
 for i in EL:
-    e=edges[i];p=e['pts'];w=e['w']/2+.35;l=offs(p,-w);r=offs(p,w);y=e['y'];cum=0
+    e=edges[i];p=[];y=[]
+    for (a_,b_,ya,yb) in zip(e['pts'],e['pts'][1:],e['y'],e['y'][1:]):
+        k_=max(1,math.ceil(math.dist(a_,b_)/14))
+        for q_ in range(k_): p.append((a_[0]+(b_[0]-a_[0])*q_/k_,a_[1]+(b_[1]-a_[1])*q_/k_));y.append(ya+(yb-ya)*q_/k_)
+    p.append(e['pts'][-1]);y.append(e['y'][-1]);w=e['w']/2+.35;l=offs(p,-w);r=offs(p,w);cum=0
     for s in range(len(p)-1):
         if y[s]<=.02 and y[s+1]<=.02: continue
         y0,y1=y[s],y[s+1];A_=(l[s][0],y0,l[s][1]);B_=(r[s][0],y0,r[s][1]);C_=(l[s+1][0],y1,l[s+1][1]);D_=(r[s+1][0],y1,r[s+1][1])
@@ -451,11 +544,12 @@ for i in EL:
                 if j!=i and eb[q].contains(m) and abs(np.interp(L[j].project(m),np.r_[0,np.cumsum([math.dist(a,b) for a,b in zip(edges[j]['pts'],edges[j]['pts'][1:])])],edges[j]['y'])-my)<1.6: blk=True
             if not blk and my>.5 or (not blk and not road.contains(m)):
                 up=lambda q:(q[0],q[1]+.95,q[2]); quad(u,v,up(u),up(v),12)
-        cum+=math.dist(p[s],p[s+1])
-        if cum>38 and y0>4:
-            cum=0
-            q=Point(p[s]); under=any(abs(0)==0 and L[j].distance(q)<edges[j]['w']/2+1.4 for j in tr.query(q.buffer(12)) if j!=i and edges[j]['hi']<y0-3)
-            if not (road.contains(q) or under): pill.append((p[s][0],y0-1.3,p[s][1],math.atan2(p[s+1][1]-p[s][1],p[s+1][0]-p[s][0]),e['w']))
+        sl_=math.dist(p[s],p[s+1]);cum+=sl_
+        while cum>38:
+            cum-=38;f_=1-cum/sl_ if sl_ else 0;f_=min(max(f_,0),1);yy=y0+(y1-y0)*f_;pp=(p[s][0]+(p[s+1][0]-p[s][0])*f_,p[s][1]+(p[s+1][1]-p[s][1])*f_)
+            if yy<=4: continue
+            q=Point(pp); under=any(abs(0)==0 and L[j].distance(q)<edges[j]['w']/2+1.4 for j in tr.query(q.buffer(12)) if j!=i and edges[j]['hi']<yy-3)
+            if not (road.contains(q) or under): pill.append((pp[0],yy-1.3,pp[1],math.atan2(p[s+1][1]-p[s][1],p[s+1][0]-p[s][0]),e['w']))
 for vs,nn in elev:
     pass
 MV=[];MI=[]
@@ -543,7 +637,7 @@ bh=[];bp=[]
 for b in B:
     bh+=[b[0],b[1],b[2],len(b[3])]
     for x,z in b[3]: bp+=[x,z]
-put('bh',np.array(bh,np.float32));put('bp',np.array(bp,np.float32))
+put('bh',np.array(bh,np.float32));put('bp',np.round(np.array(bp)*8).astype(np.int16))
 sg=[];sa=[]
 for x,z,ap in sigs:
     sg+=[x,z,len(sa)//4,len(ap)]

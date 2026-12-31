@@ -34,6 +34,8 @@ export class Roads {
         const q = (e.o + j) * 3; e.hi = Math.max(e.hi, p[q + 1]);
         if (j) { e.len += Math.hypot(p[q] - p[q - 3], p[q + 2] - p[q - 1]); e.cum[j] = e.len; this.addCell(e, j - 1); }
       }
+      // 꼭짓점 기울기: 높이를 꺾은선이 아니라 곡선으로 읽어 차가 덜컥거리지 않게 한다
+      if (e.hi > 0) { e.sl = new Float32Array(e.n); for (let j = 0; j < e.n; j++) { const a = Math.max(0, j - 1), b = Math.min(e.n - 1, j + 1), g = (i0, i1) => (p[(e.o + i1) * 3 + 1] - p[(e.o + i0) * 3 + 1]) / ((e.cum[i1] - e.cum[i0]) || 1); if (j && j < e.n - 1) { const l0 = e.cum[j] - e.cum[a], l1 = e.cum[b] - e.cum[j]; e.sl[j] = (g(a, j) * l1 + g(j, b) * l0) / (l0 + l1 || 1); } else e.sl[j] = g(a, b); } }
       this.edges.push(e); out[e.a].push([e, 1]); if (!e.dir) out[e.b].push([e, -1]);
     }
     const [mx, mz, ms, mw, mh] = D.meta.mask; Object.assign(this, { mx, mz, ms, mw, mh });
@@ -49,6 +51,7 @@ export class Roads {
       this.signals.push(s);
     }
   }
+  hAt(e, j, t, l) { const p = this.p, q = (e.o + j) * 3 + 1, a = p[q], b = p[q + 3]; if (!e.sl) return a + (b - a) * t; const t2 = t * t, t3 = t2 * t; return a * (2 * t3 - 3 * t2 + 1) + b * (3 * t2 - 2 * t3) + l * (e.sl[j] * (t3 - 2 * t2 + t) + e.sl[j + 1] * (t3 - t2)); }
   addCell(e, j) {
     const p = this.p, q = (e.o + j) * 3, m = e.w / 2 + 2;
     const x0 = Math.min(p[q], p[q + 3]) - m, x1 = Math.max(p[q], p[q + 3]) + m, z0 = Math.min(p[q + 2], p[q + 5]) - m, z1 = Math.max(p[q + 2], p[q + 5]) + m;
@@ -62,10 +65,10 @@ export class Roads {
     const p = this.p;
     for (let i = 0; i < c.length; i += 2) {
       const e = c[i], j = c[i + 1], q = (e.o + j) * 3, dx = p[q + 3] - p[q], dz = p[q + 5] - p[q + 2], l2 = dx * dx + dz * dz || 1;
-      let t = ((x - p[q]) * dx + (z - p[q + 2]) * dz) / l2; t = t < 0 ? 0 : t > 1 ? 1 : t;
+      let t = ((x - p[q]) * dx + (z - p[q + 2]) * dz) / l2; const t0 = t; t = t < 0 ? 0 : t > 1 ? 1 : t;
       const ex = x - p[q] - dx * t, ez = z - p[q + 2] - dz * t, l = Math.sqrt(l2);
       const d = Math.hypot(ex, ez), side = (-dz * ex + dx * ez) >= 0 ? 1 : -1;
-      cb(e, e.cum[j] + l * t, d * side, p[q + 1] + (p[q + 4] - p[q + 1]) * t, dx / l, dz / l);
+      cb(e, e.cum[j] + l * t, d * side, this.hAt(e, j, t, l), dx / l, dz / l, (j === 0 && t0 < 0) || (j === e.n - 2 && t0 > 1) ? Math.abs(t0 - t) * l : 0);
     }
   }
   /** 지금 높이 y에서 가장 가까운 도로 */
@@ -80,15 +83,18 @@ export class Roads {
     return b;
   }
   /** 바닥 판정: {ok, h, lat, e} */
-  surface(x, z, y) {
-    let best = null, bd = 1e9, near = null, nd = 1e9, wall = false;
-    this.each(x, z, (e, s, lat, h, dx, dz) => {
-      const over = Math.abs(lat) - (e.w / 2 + (h > .5 ? -.15 : .3));
-      const dh = Math.abs(h - y);
-      if (over <= 0) { if (dh < .75) { if (dh < bd) { bd = dh; best = { e, h, lat, dx, dz }; } } else if (h > y && h < y + 2.4) wall = true; }
-      if (dh < 1.4 && over < nd) { nd = over; near = { e, h, lat, over, dx, dz }; }
-    });
-    if (best) return { ok: true, h: best.h, road: best };
+  surface(x, z, y, hx = 0, hz = 0) {
+    let best = null, bd = 1e9, near = null, nd = 1e9, wall = false, hs = 0, ws = 0, end = null, pe = null, pl = 0, ps = 0, ph = 0, px = 0, pz = 0, po = 0;
+    // 한 도로에서는 가장 가까운 구간 하나만 본다. 옆 구간 끝점의 높이가 섞이면 차가 덜컥거린다
+    const flush = () => {
+      if (!pe) return; const e = pe, h = ph, over = Math.abs(pl) - (e.w / 2 + (h > .5 ? -.15 : .3)), dh = Math.abs(h - y), rec = { e, h, lat: pl, over, dx: px, dz: pz };
+      if (over <= 0) { if (dh < .75) { if (po > .25 || (e.dir && h > .3 && px * hx + pz * hz < -.6)) { if (!end || dh < Math.abs(end.h - y)) end = rec; } else { const w = Math.min(1.5, .02 - over) ** 2; hs += h * w; ws += w; if (dh < bd) { bd = dh; best = rec; } } } else if (h > y && h < y + 2.4) wall = true; }
+      if (dh < 1.4 && over < nd) { nd = over; near = rec; }
+    };
+    this.each(x, z, (e, s, lat, h, dx, dz, ov) => { if (e !== pe) { flush(); pe = null; } if (!pe || Math.abs(lat) < Math.abs(pl)) { pe = e; pl = lat; ph = h; px = dx; pz = dz; po = ov; } });
+    flush();
+    if (best) return { ok: true, h: hs / ws, road: best };
+    if (end) return { ok: true, h: end.h, road: end };
     if (y > .8) return { ok: false, rail: near, h: y };
     if (wall) return { ok: false, rail: null, h: y };
     return this.blocked(x, z) ? { ok: false, rail: null, h: 0 } : { ok: true, h: 0, road: null };
@@ -102,7 +108,7 @@ export class Roads {
     const p = this.p, c = e.cum; s = s < 0 ? 0 : s > e.len ? e.len : s;
     let lo = 0, hi = e.n - 1; while (hi - lo > 1) { const m = (lo + hi) >> 1; if (c[m] <= s) lo = m; else hi = m; }
     const q = (e.o + lo) * 3, l = c[lo + 1] - c[lo] || 1, t = (s - c[lo]) / l;
-    o.x = p[q] + (p[q + 3] - p[q]) * t; o.y = p[q + 1] + (p[q + 4] - p[q + 1]) * t; o.z = p[q + 2] + (p[q + 5] - p[q + 2]) * t;
+    o.x = p[q] + (p[q + 3] - p[q]) * t; o.y = this.hAt(e, lo, t, l); o.z = p[q + 2] + (p[q + 5] - p[q + 2]) * t;
     o.dx = (p[q + 3] - p[q]) / l; o.dz = (p[q + 5] - p[q + 2]) / l; return o;
   }
   /** 차로 중심의 옆거리(진행 방향 기준 오른쪽 +) */

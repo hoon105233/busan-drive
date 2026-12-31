@@ -35,9 +35,9 @@ try { const o = JSON.parse(localStorage.getItem('busan-drive') || '{}'); for (co
 const save = () => { try { localStorage.setItem('busan-drive', JSON.stringify(S)); } catch { } };
 
 const canvas = $('#view'); let r;
-try { r = new THREE.WebGLRenderer({ canvas, antialias: new URLSearchParams(location.search).has('aa') || S.quality === 'high', powerPreference: 'high-performance', stencil: false }); } catch { $('#err').textContent = '이 브라우저에서 3D 화면(WebGL)을 켤 수 없어요. 크롬 설정에서 그래픽 가속을 켜 주세요.'; throw new Error('no webgl'); }
+try { r = new THREE.WebGLRenderer({ canvas, antialias: S.quality !== 'low' && !new URLSearchParams(location.search).has('noaa'), powerPreference: 'high-performance', stencil: true }); } catch { $('#err').textContent = '이 브라우저에서 3D 화면(WebGL)을 켤 수 없어요. 크롬 설정에서 그래픽 가속을 켜 주세요.'; throw new Error('no webgl'); }
 r.outputColorSpace = THREE.LinearSRGBColorSpace; r.autoClear = false; r.info.autoReset = false;
-const scene = new THREE.Scene(), cam = new THREE.PerspectiveCamera(62, 1, .4, 9000), frame = new THREE.Object3D(); frame.rotation.order = 'YXZ'; cam.rotation.order = 'YXZ';
+const scene = new THREE.Scene(), cam = new THREE.PerspectiveCamera(62, 1, .4, 9000), frame = new THREE.Object3D(); frame.rotation.order = 'YXZ'; cam.rotation.order = 'YXZ'; cam.layers.enable(1);
 scene.matrixWorldAutoUpdate = true;
 const gauge = $('#gauge'), snd = new Sound(), inp = { thr: 0, brk: 0, steer: 0, hand: false };
 let D, roads, W, car, model, cock, traffic, map, mode = 'load', time = 0, scale = 1, last = 0, touching = false;
@@ -165,7 +165,7 @@ function tick(now) {
     time += dt; mt += dt; const q = W.bridge, a = mt * .035 - .35; cam.position.set(q.c.x - q.rt.x * -1 * 620 * Math.cos(a) + q.ax.x * 620 * Math.sin(a), 46, q.c.z + q.rt.z * 620 * Math.cos(a) + q.ax.z * 620 * Math.sin(a)); cam.lookAt(q.c.x, 58, q.c.z); cam.rotateY(.3); cam.updateMatrixWorld(); U.uBeam.value = 0; snd.up({ rpm: 0, thr: 0, v: 0 }, true, false);
   }
   if (W) {
-    W.cull(cam.position.x, cam.position.z); W.updateSignals(time); W.updateProps(mode === 'drive' ? car.x : cam.position.x, mode === 'drive' ? car.z : cam.position.z, 330); W.pool.visible = U.uNight.value > .2; W.sea.position.x = Math.round(cam.position.x / 100) * 100; W.sea.position.z = Math.round(cam.position.z / 100) * 100;
+    W.shadowOn = S.quality !== 'low'; W.cull(cam.position.x, cam.position.z); W.updateSignals(time); W.updateProps(mode === 'drive' ? car.x : cam.position.x, mode === 'drive' ? car.z : cam.position.z, 330); W.pool.visible = U.uNight.value > .2; W.sea.position.x = Math.round(cam.position.x / 100) * 100; W.sea.position.z = Math.round(cam.position.z / 100) * 100;
     model.group.visible = mode === 'drive'; if (mode === 'drive') model.update(car, st); const ck = mode === 'drive' && S.view === 'cockpit', gl = r.getContext();
     if (ck) cock.renderMirrors(r, scene, car, S.quality === 'low' || S.quality === 'auto' && scale < .75 || pf.half ? (pf.odd = !pf.odd) ? 1 : 0 : S.quality === 'high' ? 2 : 1, model);
     model.group.visible = mode === 'drive' && S.view === 'chase'; r.clear();
@@ -178,7 +178,7 @@ function tick(now) {
 }
 let ln = '', rt = 0;
 function ui() {
-  drawGauge(gauge, { rpm: car.rpm, kmh: Math.abs(car.v) * 3.6, gear: car.gear, g: car.g, L: st.blinkL, R: st.blinkR, lights: st.lights, hand: inp.hand || car.gear === 'P', odo: car.odo, on: car.engine, dmg: S.damage, cond: car.cond }); if (S.view === 'cockpit') cock.gt.needsUpdate = true;
+  drawGauge(gauge, { rpm: car.rpm, kmh: Math.abs(car.v) * 3.6, gear: car.gear, g: car.g, L: st.blinkL, R: st.blinkR, lights: st.lights, hand: inp.hand || car.gear === 'P', odo: car.odo, on: car.engine, dmg: S.damage, cond: car.cond }); if (S.view === 'cockpit') { cock.gt.needsUpdate = true; if ((ui.n = (ui.n || 0) + 1) % 3 === 0) cock.mt.needsUpdate = true; }
   map.draw(car.x, car.z, car.th, car.v); const e = st.road?.e; if (e) { const nm = e.name || (e.link ? '연결로' : '이름 없는 길'); if (nm !== ln) { if (++rt > 4) { ln = nm; $('#rname').textContent = nm; rt = 0; } } else rt = 0; const l = $('#limit'); l.textContent = e.spd; l.classList.toggle('over', Math.abs(car.v) * 3.6 > e.spd + 5); }
   if (S.rules) $('#score').textContent = `안전 점수 ${st.score}`; guide();
   if (!$('#touch').hidden) { $('#wheelg').setAttribute('transform', `rotate(${inp.steer * WHEEL_TURNS})`); for (const p of $$('.ped')) p.firstChild.style.height = inp[p.dataset.p] * 100 + '%'; for (const b of $$('#tb [data-g]')) b.classList.toggle('on', b.dataset.g === car.gear); }
@@ -186,7 +186,7 @@ function ui() {
 
 (async () => {
   try {
-    D = await loadData('busan.bin?v=' + BUILD, (p) => $('#bar').style.width = p * 90 + '%'); roads = new Roads(D); W = buildWorld(D, roads, scene); car = new Car(roads); model = new CarModel(scene, S.color); cock = new Cockpit(gauge); traffic = new Traffic(roads, scene); map = new MiniMap(roads, D.meta.dom, $('#map'));
+    D = await loadData('busan.bin?v=' + BUILD, (p) => $('#bar').style.width = p * 90 + '%'); roads = new Roads(D); W = buildWorld(D, roads, scene); car = new Car(roads); model = new CarModel(scene, S.color); cock = new Cockpit(gauge, $('#map')); traffic = new Traffic(roads, scene); map = new MiniMap(roads, D.meta.dom, $('#map'));
     if (document.fonts) await Promise.race([Promise.all([document.fonts.load('78px DSEG', '8'), document.fonts.load('30px DoHyeonS', '부'), document.fonts.load('500 20px PlexKR', '부')]), new Promise((f) => setTimeout(f, 2500))]).catch(() => { });
     goSpot(); mode = 'menu'; apply(); $('#bar').style.width = 0; $('#startt').textContent = '출발하기'; $('#start').disabled = false; window.__g = { get car() { return car; }, S, st, inp, roads, traffic, r, pf, place, get time() { return time; }, cam, cock, W, scene, act, U };
   } catch (e) { console.error(e); $('#err').textContent = '맵을 불러오지 못했어요. 새로고침해 주세요. ' + (e.message || ''); }

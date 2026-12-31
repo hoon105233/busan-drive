@@ -10,7 +10,7 @@ export class Traffic {
     this.r = roads; this.cars = []; this.n = 0; const { body, glass } = carBody('#ffffff'), L = carLights(); const ds = { side: THREE.DoubleSide };
     const mk = (g, m) => { const i = new THREE.InstancedMesh(g, m, MAX); i.frustumCulled = false; i.count = 0; scene.add(i); return i; };
     this.body = mk(body, objMat(ds)); this.glass = mk(glass, objMat(ds)); this.head = mk(L.head, glowMat()); this.tail = mk(L.tail, glowMat()); this.sh = mk(new THREE.PlaneGeometry(2.6, 5.2).rotateX(-Math.PI / 2).translate(0, .04, 0), SHADOW);
-    this.main = roads.edges.filter((e) => e.cls < 3 && e.len > 30 && !e.link); this.o = {}; this.c = new THREE.Color();
+    this.main = roads.edges.filter((e) => e.cls < 3 && e.len > 30 && !e.link); this.o = {}; this.c = new THREE.Color(); this.e = new THREE.Euler(0, 0, 0, 'YXZ');
   }
   setCount(n) { this.n = Math.min(n, MAX); while (this.cars.length > this.n) this.cars.pop(); while (this.cars.length < this.n) { const i = this.cars.length; this.cars.push({ dead: true, i }); this.body.setColorAt(i, this.c.set(COL[i % COL.length])); } if (this.n) this.body.instanceColor.needsUpdate = true; this.tail.instanceColor || this.cars.forEach((_, i) => this.tail.setColorAt(i, this.c.set('#fff'))); for (const m of [this.body, this.glass, this.head, this.tail, this.sh]) m.count = this.n; }
   spawn(c, px, pz, far, hx, hz) {
@@ -45,9 +45,10 @@ export class Traffic {
       if (c.s > e.len) { if (!c.next) { c.dead = true; continue; } c.s -= e.len;[c.e, c.dir] = c.next; if (c.e.lanes === 1) c.lane = 0; else if (c.lane >= c.e.lanes) c.lane = c.e.lanes - 1; c.next = this.pick(c); }
       this.target(c, 0, c); // 끌려가는 트레일러처럼 부드럽게
       const lx = c.tx - (c.x - c.hx * 2.4), lz = c.tz - (c.z - c.hz * 2.4), l = Math.hypot(lx, lz) || 1; const mv = Math.min(1, c.v * dt * 1.2); if (l < 14) { const nx = lx / l, nz = lz / l, k = Math.min(1, mv * .9); c.hx += (nx - c.hx) * k; c.hz += (nz - c.hz) * k; const q = Math.hypot(c.hx, c.hz) || 1; c.hx /= q; c.hz /= q; }
-      const ex = c.tx - c.x, ez = c.tz - c.z, el = Math.hypot(ex, ez), st = Math.min(el, c.v * dt * 1.35); if (el > 25) { c.x = c.tx; c.z = c.tz; c.hx = c.tdx; c.hz = c.tdz; } else if (el > 0) { c.x += ex / el * st; c.z += ez / el * st; } c.y += (c.ty - c.y) * Math.min(1, dt * 6);
+      const ex = c.tx - c.x, ez = c.tz - c.z, el = Math.hypot(ex, ez), st = Math.min(el, c.v * dt * 1.35); if (el > 25) { c.x = c.tx; c.z = c.tz; c.hx = c.tdx; c.hz = c.tdz; } else if (el > 0) { c.x += ex / el * st; c.z += ez / el * st; } c.y += c.v * Math.sin(c.p || 0) * dt; c.y += (c.ty - c.y) * Math.min(1, dt * 8);
       if (Math.hypot(c.x - P.x, c.z - P.z) > 560) { c.dead = true; continue; }
-      const sl = (c.ty - (c.py ?? c.ty)); m.makeRotationY(Math.atan2(-c.hx, -c.hz)).setPosition(c.x, c.y, c.z); this.put(c.i, m);
+      if (e.hi > .1) { const y0 = this.r.at(c.e, c.dir > 0 ? c.s : c.e.len - c.s, this.o).y, y1 = this.r.at(c.e, c.dir > 0 ? c.s + 3 : c.e.len - c.s - 3, this.o).y; c.p = (c.p || 0) + (Math.atan2(y1 - y0, 3) - (c.p || 0)) * Math.min(1, dt * 5); } else c.p = (c.p || 0) * (1 - Math.min(1, dt * 5));
+      m.makeRotationFromEuler(this.e.set(c.p, Math.atan2(-c.hx, -c.hz), 0)).setPosition(c.x, c.y, c.z); this.put(c.i, m);
       const b = vt < c.v - .4 || c.v < .2; if (b !== c.b) { c.b = b; this.tail.setColorAt(c.i, this.c.set(b ? '#ffffff' : '#7a7a7a')); bc = true; }
     }
     if (this.n) { for (const k of [this.body, this.glass, this.head, this.tail, this.sh]) k.instanceMatrix.needsUpdate = true; if (bc) this.tail.instanceColor.needsUpdate = true; }
