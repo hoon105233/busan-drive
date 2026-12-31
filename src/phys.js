@@ -19,9 +19,8 @@ export class Car {
   }
   start() {
     if (this.engine) { this.engine = false; return '시동을 껐어요'; }
-    if (this.gear !== 'P' && this.gear !== 'N') return '기어를 P에 두고 시동을 거세요';
     if (this.cond <= 0) return '차가 고장 났어요. 메뉴에서 수리하세요';
-    this.engine = true; this.we = 135; this.rpm = 1290; return '';
+    this.engine = true; this.eng = 0; this.we = 135; this.rpm = 1290; return '';
   }
   setGear(g, brake) {
     if (g === this.gear) return '';
