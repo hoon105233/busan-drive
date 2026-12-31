@@ -1,9 +1,10 @@
 import * as THREE from 'three';
 import { sigState } from './data.js';
-import { carBody, carLights, wheel, SHADOW } from './car.js';
+import { carBody, carLights, wheel, simpleCar, carMat, SHADOW } from './car.js';
 import { Boxes, objMat, glowMat } from './world.js';
 const COL = ['#eef0f1', '#e9ebec', '#1b1d20', '#7f858b', '#b9bec3', '#2b3c58', '#e4e6e8', '#3a3d42', '#7d2a28', '#53605a'];
-const MAX = 46, DS = { side: THREE.DoubleSide }, clamp = (x, a, b) => x < a ? a : x > b ? b : x;
+const MAX = 90, FULL = 95, // 이 거리(m) 안의 차만 자세히 그린다
+  DS = { side: THREE.DoubleSide }, clamp = (x, a, b) => x < a ? a : x > b ? b : x;
 // 차종: wb 축거, f 앞바퀴 축에서 앞 범퍼, len 길이, rc 뒷바퀴 축에서 모델 가운데
 const KIND = [
   { n: '승용', wb: 2.7, f: .9, len: 4.6, rc: 1.32, sc: [1, 1, 1], ax: [-1.38, 1.32], tw: .79, wr: .32, a: 1.7 },
@@ -11,10 +12,16 @@ const KIND = [
   { n: '경차', wb: 2.4, f: .65, len: 3.9, rc: 1.15, sc: [.92, 1.03, .86], ax: [-1.38, 1.32], tw: .79, wr: .29, a: 1.5 },
   { n: '트럭', wb: 2.75, f: .85, len: 5.2, rc: 1.15, sc: [1, 1, 1], ax: [-1.6, 1.15], tw: .74, wr: .33, a: 1.2 },
   { n: '버스', wb: 5.6, f: 2.6, len: 11, rc: 2.6, sc: [1, 1, 1], ax: [-3, 2.6], tw: 1.02, wr: .48, a: .95 },
+  { n: '화물', wb: 2.75, f: .85, len: 5.1, rc: 1.15, sc: [1, 1, 1], ax: [-1.6, 1.15], tw: .74, wr: .33, a: 1.25 },
 ];
 function truck() {
   const b = new Boxes(); b.box(0, 1.15, -1.72, 1.66, 1.15, 1.35, '#dfe3e6').box(0, 1.75, -1.55, 1.6, .3, 1.0, '#dfe3e6').box(0, 1.48, -2.36, 1.45, .55, .12, '#17202a').box(0, 1.5, -1.75, 1.7, .45, .75, '#17202a').box(0, .55, -2.38, 1.66, .3, .12, '#4a4f55')
     .box(0, 1.72, .75, 1.74, 1.86, 3.4, '#f1f2f2').box(0, .7, .75, .9, .16, 3.5, '#2b2e32').box(0, .52, 2.42, 1.6, .16, .08, '#3a3e43').box(.0, 1.7, 2.46, .03, 1.75, .02, '#b8bcbf').box(0, .72, 2.46, .5, .12, .02, '#f0e9c0'); return b.geo();
+}
+/** 파란 1톤 화물차 */
+function cargo() {
+  const b = new Boxes(), c = '#2f6db5'; b.box(0, .95, -1.72, 1.66, .75, 1.35, c).box(0, 1.6, -1.58, 1.58, .62, 1.08, c).box(0, 1.94, -1.55, 1.5, .1, .95, c).box(0, 1.6, -2.14, 1.42, .5, .06, '#17202a').box(0, 1.6, -1.68, 1.62, .42, .62, '#17202a').box(0, .55, -2.4, 1.66, .28, .12, '#3a3f45').box(0, .95, -2.41, 1.3, .16, .03, '#22262b')
+    .box(0, .78, .82, 1.74, .1, 3.3, '#8b8f92').box(0, .62, .8, .9, .16, 3.4, '#2b2e32').box(0, 1.02, 2.46, 1.74, .4, .05, c).box(0, 1.35, -.82, 1.74, 1.1, .06, c).box(0, .52, 2.4, 1.6, .12, .08, '#3a3e43').box(0, .7, 2.49, .5, .12, .02, '#f0e9c0'); for (const s of [-1, 1]) b.box(s * .86, 1.02, .82, .05, .4, 3.3, c); b.box(-.3, 1.15, .3, .9, .6, 1.2, '#b98f5e').box(.35, 1.05, 1.4, .8, .42, .9, '#8f9a78').box(-.45, 1.0, 1.7, .5, .35, .6, '#c9c4b6'); return b.geo();
 }
 function bus() {
   const b = new Boxes(), bl = '#2c6fb7'; b.box(0, 1.72, 0, 2.46, 2.5, 10.9, bl).box(0, 3.05, .4, 2.2, .3, 8.4, '#e8ebee').box(0, .55, 0, 2.48, .35, 10.92, '#2a2d33').box(0, 1.95, -5.46, 2.2, 1.45, .06, '#141b24').box(0, 2.82, -5.47, 1.7, .22, .05, '#1c1510').box(0, 2.82, -5.5, 1.3, .13, .03, '#ffb24a').box(0, 2.05, 5.46, 1.9, .9, .06, '#141b24').box(0, 1.0, 5.47, .55, .16, .03, '#f2c230');
@@ -23,19 +30,18 @@ function bus() {
 /** 다른 차: 차로를 따라 달리며 앞차·신호·굽은 길을 보고 속도를 정한다 */
 export class Traffic {
   constructor(roads, scene) {
-    this.r = roads; this.cars = []; this.n = 0; this.tick = 0; const { body, glass } = carBody('#ffffff', false), L = carLights();
+    this.r = roads; this.near = []; this.nt = 0; this.cars = []; this.n = 0; this.tick = 0; const { body, glass } = carBody('#ffffff', false), L = carLights();
     const mk = (g, m, n = MAX) => { const i = new THREE.InstancedMesh(g, m, n); i.frustumCulled = false; i.count = 0; scene.add(i); return i; };
-    this.body = mk(body, objMat(DS)); this.glass = mk(glass, objMat(DS)); this.head = mk(L.head, glowMat()); this.tail = mk(L.tail, glowMat()); this.sh = mk(new THREE.PlaneGeometry(2.6, 5.2).rotateX(-Math.PI / 2).translate(0, .04, 0), SHADOW);
-    this.wh = mk(wheel(new Boxes(), 0, 0, 0, 10).geo(), objMat(), MAX * 4); this.trk = mk(truck(), objMat(), 8); this.bus = mk(bus(), objMat(), 6);
+    const cm = carMat(DS); this.body = mk(body, cm); this.glass = mk(glass, cm); this.low = mk(simpleCar(), carMat()); this.head = mk(L.head, glowMat()); this.tail = mk(L.tail, glowMat()); this.sh = mk(new THREE.PlaneGeometry(2.6, 5.2).rotateX(-Math.PI / 2).translate(0, .04, 0), SHADOW);
+    this.wh = mk(wheel(new Boxes(), 0, 0, 0, 10).geo(), objMat(), MAX * 4); this.trk = mk(truck(), carMat(), 14); this.bus = mk(bus(), carMat(), 12); this.crg = mk(cargo(), carMat(), 14); this.cap = mk(new Boxes().box(0, 1.55, .25, .3, .16, .62, '#ffd76a').geo(), glowMat(), 20);
     const bk = new Boxes(); bk.box(0, 0, 0, .16, .14, .12, '#ffa21f'); this.bl = mk(bk.geo(), glowMat(), MAX * 2);
     this.main = roads.edges.filter((e) => e.cls < 3 && e.len > 40 && !e.link); this.o = {}; this.c = new THREE.Color(); this.e = new THREE.Euler(0, 0, 0, 'YXZ'); this.pt = Array.from({ length: 15 }, () => ({})); this.sg = {};
     this.zero = new THREE.Matrix4().makeScale(0, 0, 0); this.m = new THREE.Matrix4(); this.m2 = new THREE.Matrix4(); this.m3 = new THREE.Matrix4(); this.v = new THREE.Vector3();
   }
   setCount(n) {
     this.n = Math.min(n, MAX); while (this.cars.length > this.n) this.cars.pop();
-    while (this.cars.length < this.n) { const i = this.cars.length, t = i % 9 === 4 ? 3 : i % 12 === 7 ? 4 : i % 4 === 1 ? 1 : i % 7 === 5 ? 2 : 0; this.cars.push({ dead: true, i, t, K: KIND[t], k: 0 }); this.body.setColorAt(i, this.c.set(COL[i * 7 % 10])); }
-    let a = 0, b = 0; for (const c of this.cars) { c.vi = c.t === 3 ? a++ : c.t === 4 ? b++ : 0; this.tail.setColorAt(c.i, this.c.set('#7a7a7a')); c.b = null; } this.trk.count = a; this.bus.count = b;
-    if (this.n) { this.body.instanceColor.needsUpdate = true; this.tail.instanceColor.needsUpdate = true; } for (const m of [this.body, this.glass, this.head, this.tail, this.sh]) m.count = this.n; this.wh.count = this.n * 4; this.bl.count = this.n * 2;
+    while (this.cars.length < this.n) { const i = this.cars.length, t = i % 12 === 7 ? 4 : i % 11 === 4 ? 3 : i % 9 === 2 ? 5 : i % 4 === 1 ? 1 : i % 7 === 5 ? 2 : 0; this.cars.push({ dead: true, i, t, K: KIND[t], k: 0, tx: !t && i % 5 === 0, col: new THREE.Color(!t && i % 5 === 0 ? ['#d9dcdf', '#f0871f', '#f3f4f4'][i % 3] : COL[i * 7 % 10]) }); }
+    for (const c of this.cars) c.b = false; this.all = null; this.draw(0, 0);
   }
   // ---------- 길: 차로 구간과 교차로 곡선을 번갈아 잇는다
   laneAt(g, s) { const e = g.e; return this.r.laneOff(e, Math.min(g.lane, e.lanes - 1), g.dir > 0 ? s : e.len - s); }
@@ -74,10 +80,15 @@ export class Traffic {
     }
   }
   ahead(c, d, o) { let i = 0, s = c.s + d; const q = c.q; while (i < q.length - 1 && s > q[i].s1) { s -= q[i].s1; i++; s += q[i].s0; } const g = q[i]; return this.pose(g, Math.min(s, g.s1), i ? (g.cv ? 0 : this.laneAt(g, s)) : c.lat, o); }
+  /** 플레이어 근처 큰길을 길이에 맞춰 고른다 */
+  pick(px, pz) {
+    const N = this.near; if (!N.length || Math.hypot(px - this.nx, pz - this.nz) > 60) { N.length = 0; this.nx = px; this.nz = pz; let L = 0; const o = this.o; for (const e of this.main) { let ok = false; for (const f of [.05, .5, .95]) { this.r.at(e, e.len * f, o); if (Math.hypot(o.x - px, o.z - pz) < 430) ok = true; } if (ok) { L += e.len * (e.lanes + (e.dir ? 0 : e.lanes)) * (e.cls === 2 ? .8 : 1); N.push([e, L]); } } this.nl = L; }
+    if (!N.length) return this.main[0]; const q = Math.random() * this.nl; let a = 0, b = N.length - 1; while (a < b) { const m = a + b >> 1; if (N[m][1] < q) a = m + 1; else b = m; } return N[a][0];
+  }
   spawn(c, px, pz, far, hx, hz) {
-    const o = this.o; for (let t = 0; t < 24; t++) {
-      const e = this.main[Math.random() * this.main.length | 0], s = 5 + Math.random() * (e.len - 10), dir = e.dir || (Math.random() < .5 ? 1 : -1); this.r.at(e, s, o); const d = Math.hypot(o.x - px, o.z - pz);
-      if (d > 480 || d < (far ? 210 : 42)) continue; if (far && d < 330 && ((o.x - px) * hx + (o.z - pz) * hz) / d > .4) continue; if (c.t > 2 && e.cls > 1) continue;
+    const o = this.o; for (let t = 0; t < 12; t++) {
+      const e = this.pick(px, pz), s = 5 + Math.random() * (e.len - 10), dir = e.dir || (Math.random() < .5 ? 1 : -1); this.r.at(e, s, o); const d = Math.hypot(o.x - px, o.z - pz);
+      if (d > 400 || d < (far ? 150 : 26)) continue; if (far && d < 290 && ((o.x - px) * hx + (o.z - pz) * hz) / d > .4) continue; if (c.t === 4 && e.cls > 1) continue;
       const g = { e, dir, s0: 0, lane: c.t === 4 ? e.lanes - 1 : Math.random() * e.lanes | 0 }, ss = dir > 0 ? s : e.len - s; this.choose(g, c.t === 4); if (ss > g.s1 - 8) continue;
       Object.assign(c, { q: [g], s: ss, v: e.spd / 3.6 * .75, a: 0, stuck: 0, go: 0, wait: 0, k: .86 + Math.random() * .2, T: 1.05 + Math.random() * .6, spin: 0, st: 0, p: 0, pp: 0, ro: 0, gp: 0, gap: 99, gv: 0, vc: 99, bk: 0 }); c.lat = this.laneAt(g, ss); this.extend(c);
       this.pose(g, ss, c.lat, o); if (this.cars.some((k) => k !== c && !k.dead && Math.hypot(k.x - o.x, k.z - o.z) < 9 + (k.K.len + c.K.len) / 2)) continue;
@@ -98,46 +109,52 @@ export class Traffic {
   /** 다가오는 차가 있는가 (양보 판단) */
   coming(c, x, z, all, dist, cross) { for (const k of all) { if (k === c || k.dead || Math.abs(k.y - c.y) > 3 || k.v < 1) continue; const dx = x - k.x, dz = z - k.z, d = Math.hypot(dx, dz); if (d > dist + k.v * 2.2 || d < 3) continue; if ((dx * k.hx + dz * k.hz) / d < .8) continue; const h = k.hx * c.hx + k.hz * c.hz; if (cross ? h > .8 : h > -.6) continue; if (h > .8) continue; return true; } return false; }
   update(dt, t, P) {
-    const m = this.m, hx = Math.sin(P.th), hz = -Math.cos(P.th), me = this.me ||= { me: true }; me.x = P.x; me.y = P.y; me.z = P.z; me.hx = hx; me.hz = hz; me.v = P.v; const all = this.all ||= []; all.length = 0; all.push(me, ...this.cars); let bc = false; this.tick++; const o = this.o, sg = this.sg, bk = t * 1.45 % 1 < .5;
+    const m = this.m, hx = Math.sin(P.th), hz = -Math.cos(P.th), me = this.me ||= { me: true }; me.x = P.x; me.y = P.y; me.z = P.z; me.hx = hx; me.hz = hz; me.v = P.v; const all = this.all ||= []; all.length = 0; all.push(me, ...this.cars); this.tick++; const o = this.o, sg = this.sg, bk = t * 1.45 % 1 < .5;
     for (const c of this.cars) {
-      if (c.dead) { if (Math.random() < dt * 3 || t < 1) this.spawn(c, P.x, P.z, t > 1.5, hx, hz); if (c.dead) { this.hide(c); continue; } }
-      if ((this.tick + c.i) % 3 === 0 || c.gap === 99 && c.vc === 99) this.look(c, all);
-      let g = c.q[0]; const K = c.K, spd = (g.cv ? Math.min(g.v, g.m === 2 ? 99 : 9) : g.e.spd / 3.6) * c.k; let v0 = Math.min(spd * (c.t > 2 ? .9 : 1), c.vc), gap = c.gap, gv = c.gv; c.gap -= Math.max(0, c.v - c.gv) * dt; let blk = false;
+      if (c.dead) { if (Math.random() < dt * 3 || t < 1) this.spawn(c, P.x, P.z, t > 1.5, hx, hz); if (c.dead) continue; }
+      const D2 = (c.x - P.x) ** 2 + (c.z - P.z) ** 2; if ((this.tick + c.i) % (D2 > 32400 ? 6 : 3) === 0 || c.gap === 99 && c.vc === 99) this.look(c, all);
+      let g = c.q[0]; const K = c.K, spd = (g.cv ? Math.min(g.v, g.m === 2 ? 99 : 9) : g.e.spd / 3.6) * c.k; let v0 = Math.min(spd * (c.t > 2 ? .9 : 1), c.vc), gap = c.gap, gv = c.gv; c.gap -= Math.max(0, c.v - c.gv) * dt; let blk = false; if (c.hold > 0) { c.hold -= dt; const d = g.s1 - c.s; v0 = Math.min(v0, d < 9 ? .8 : 2 + d * .12); } // 끼어들 틈을 기다린다
       // 정지선
       if (!g.cv && g.a) { const d = g.s1 - c.s - K.f - .6; if (d > -1.2 && d < 90) { sigState(g.a, t, sg); let ok, amber = false; if (g.m === 1) { ok = sg.l === 2 || g.a.perm && sg.s === 2; amber = sg.l === 1; if (ok && sg.l !== 2 && d < 6) { this.r.at(g.a.e, g.dir > 0 ? g.a.e.len : 0, o); if (this.coming(c, o.x, o.z, all, 26, false)) ok = false; } } else if (g.m === 2) { ok = sg.s === 2; amber = sg.s === 1; } else if (g.a.rs) { ok = sg.r === 2; amber = sg.r === 1; } else { ok = sg.s === 2 || sg.s === 1; if (!ok && c.v < .3 && d < 2.5) c.wait += dt; if (!ok && c.wait > 1.2) { const n = g.nx; this.r.at(n.e, n.dir > 0 ? n.s0 : n.e.len - n.s0, o); ok = !this.coming(c, o.x, o.z, all, 14, true); } }
         if (amber && c.v * c.v / 5.6 > d - .3) ok = true; if (!ok && d > -.8) { if (d < gap) { gap = Math.max(.1, d + 1.7); gv = 0; blk = true; } } } } else if (!g.cv && g.yield) { const d = g.s1 - c.s - K.f; if (d < 24) { v0 = Math.min(v0, 3 + Math.max(0, d) * .32); if (d < 5 && c.wait < 9) { const n = g.dir > 0 ? g.e.len : 0; this.r.at(g.e, n, o); if (this.coming(c, o.x, o.z, all, 12, true)) { c.wait += dt; if (d > -.5 && d < gap) { gap = Math.max(.1, d + 1.7); gv = 0; blk = true; } } } } }
-      if (c.stuck > 6 && Math.hypot(c.x - P.x, c.z - P.z) > 70) { c.dead = true; this.hide(c); continue; } if (c.stuck > 14 && c.by && !c.by.me && !blk) { gap = 99; if (c.stuck > 16) c.stuck = 0; }
+      if (c.stuck > 6 && Math.hypot(c.x - P.x, c.z - P.z) > 70) { c.dead = true; continue; } if (c.stuck > 14 && c.by && !c.by.me && !blk) { gap = 99; if (c.stuck > 16) c.stuck = 0; }
       // 앞차 따라가기 (IDM)
       const b = 2.1, ss = 2 + Math.max(0, c.v * c.T + c.v * (c.v - gv) / (2 * Math.sqrt(K.a * b))); let a = K.a * (1 - Math.pow(c.v / Math.max(v0, .5), c.v > v0 ? 2 : 4) - (gap < 90 ? (ss / Math.max(gap, .3)) ** 2 : 0)); a = clamp(a, gap < 3 ? -8 : -5.5, K.a); c.a += clamp(a - c.a, -14 * dt, 3.2 * dt); if (c.v < .4 && a < 0) c.a = Math.min(c.a, a);
       const v = Math.max(0, c.v + c.a * dt); if (v === 0 && c.a < 0) c.a = 0; const dv = v - c.v; c.v = v; c.ok = blk || !!c.by && gap < 6 && (c.by.me || c.by.ok); if (v < .3 && gap < 6 && !c.ok) c.stuck += dt; else if (v > 2) c.stuck = 0; if (v > 5) c.wait = 0;
-      c.s += v * dt; if (!g.cv) { const w = Math.min(g.want ?? g.lane, g.e.lanes - 1); if (g.lane !== w && c.s > g.s0 + 12 && (g.m === 2 || g.s1 - c.s < 170) && (this.tick + c.i) % 9 === 0) { const nl = g.lane + Math.sign(w - g.lane), dl = Math.sign(nl - g.lane) * g.e.lw; let free = true; if (g.lane >= 0 && nl >= 0) for (const k of all) { if (k === c || k.dead) continue; const dx = k.x - c.x, dz = k.z - c.z, f = dx * c.hx + dz * c.hz, l = -dx * c.hz + dz * c.hx; if (Math.abs(l - dl) < 1.7 && f > -9 - k.v * .6 && f < 8) { free = false; break; } } if (nl < 0) free &&= this.r.inBay(g.e, g.dir > 0 ? c.s : g.e.len - c.s); if (free || nl >= 0 && g.s1 - c.s < 22) g.lane = nl; } }
+      c.s += v * dt; if (!g.cv) { const w = Math.min(g.want ?? g.lane, g.e.lanes - 1); if (g.lane !== w && c.s > g.s0 + 12 && (g.m === 2 || g.s1 - c.s < 170) && (this.tick + c.i) % 9 === 0) { const nl = g.lane + Math.sign(w - g.lane), dl = Math.sign(nl - g.lane) * g.e.lw; let free = true; if (g.lane >= 0 && nl >= 0) for (const k of all) { if (k === c || k.dead) continue; const dx = k.x - c.x, dz = k.z - c.z, f = dx * c.hx + dz * c.hz, l = -dx * c.hz + dz * c.hx; if (Math.abs(l - dl) < 1.7 && f > -9 - k.v * .6 && f < 8) { free = false; break; } } if (nl < 0) free &&= this.r.inBay(g.e, g.dir > 0 ? c.s : g.e.len - c.s); if (free || nl >= 0 && g.s1 - c.s < 9 && (c.hw = (c.hw || 0) + 1) > 24) { g.lane = nl; c.hw = 0; c.hold = 0; } else if (nl >= 0 && g.s1 - c.s < 45) c.hold = .7; } }
       // 옆으로는 천천히 옮겨 탄다
       const tl = g.cv ? 0 : this.laneAt(g, c.s), el = tl - c.lat, vl = clamp(el * 1.1, -.16 * v, .16 * v) ; c.lv = (c.lv || 0) + (vl - (c.lv || 0)) * Math.min(1, dt * 3); c.lat += c.lv * dt; if (Math.abs(el) < .02 && Math.abs(c.lv) < .05) c.lat = tl;
-      while (c.s > g.s1) { if (c.q.length < 2) { c.dead = true; break; } const o1 = c.lat - (g.cv ? 0 : this.laneAt({ ...g, lane: g.want ?? g.lane }, g.s1)); c.s -= g.s1; c.q.shift(); g = c.q[0]; c.s += g.s0; c.lat = o1 + (g.cv ? 0 : this.laneAt(g, c.s)); this.extend(c); } if (c.dead) { this.hide(c); continue; }
+      while (c.s > g.s1) { if (c.q.length < 2) { c.dead = true; break; } const o1 = c.lat - (g.cv ? 0 : this.laneAt({ ...g, lane: g.want ?? g.lane }, g.s1)); c.s -= g.s1; c.q.shift(); g = c.q[0]; c.s += g.s0; c.lat = o1 + (g.cv ? 0 : this.laneAt(g, c.s)); this.extend(c); } if (c.dead) continue;
       this.pose(g, c.s, c.lat, o); c.fx = o.x; c.fz = o.z; c.y += (o.y - c.y) * Math.min(1, dt * 12);
       // 앞바퀴가 끄는 대로 뒷바퀴 축이 따라온다
       const rx = c.fx - (c.x + c.hx * (K.wb - K.rc) - c.hx * K.wb), rz = c.fz - (c.z + c.hz * (K.wb - K.rc) - c.hz * K.wb), l = Math.hypot(rx, rz) || 1, nx = rx / l, nz = rz / l, yw = (c.hx * nz - c.hz * nx); c.hx = nx; c.hz = nz; this.body3(c); const sa = Math.atan2(c.hx * o.dz - c.hz * o.dx, c.hx * o.dx + c.hz * o.dz); c.st += (clamp(sa, -.6, .6) - c.st) * Math.min(1, dt * 8);
-      if (Math.hypot(c.x - P.x, c.z - P.z) > 540) { c.dead = true; this.hide(c); continue; }
+      if (Math.hypot(c.x - P.x, c.z - P.z) > 460) { c.dead = true; continue; }
       let gp = 0; if (o.y > .05 || Math.abs(c.gp) > .001) { const y0 = o.y; this.pose(g, Math.max(g.s0, c.s - K.wb), c.lat, o); gp = Math.atan2(y0 - o.y, Math.min(K.wb, Math.max(.5, c.s - g.s0))); if (c.s - g.s0 < K.wb) gp = c.gp; } c.gp += (gp - c.gp) * Math.min(1, dt * 6);
       const w = 8.2, tp = clamp(dt > 0 ? dv / dt : 0, -6, 3) * .0062; c.pp += ((tp - c.p) * w * w - 2 * .45 * w * c.pp) * dt; c.p += c.pp * dt; c.ro += (-clamp(dt > 0 ? yw / dt * v : 0, -4, 4) * (c.t === 4 ? .013 : .0085) - c.ro) * Math.min(1, dt * 5); c.spin += v * dt / K.wr;
-      m.makeRotationFromEuler(this.e.set(c.gp + c.p, Math.atan2(-c.hx, -c.hz), -c.ro)).setPosition(c.x, c.y, c.z); this.put(c, m, bk);
-      const br = c.a < -.5 || v < .15; if (br !== c.b) { c.b = br; this.tail.setColorAt(c.i, this.c.set(br ? '#ffffff' : '#6a6a6a')); bc = true; }
+      m.makeRotationFromEuler(this.e.set(c.gp + c.p, Math.atan2(-c.hx, -c.hz), -c.ro)).setPosition(c.x, c.y, c.z); (c.m ||= new THREE.Matrix4()).copy(m); c.D2 = D2; c.b = c.a < -.5 || v < .15;
     }
-    if (this.n) { for (const k of [this.body, this.glass, this.head, this.tail, this.sh, this.wh, this.trk, this.bus, this.bl]) k.instanceMatrix.needsUpdate = true; if (bc) this.tail.instanceColor.needsUpdate = true; }
+    this.draw(P.x, P.z, bk);
   }
-  hide(c) { const z = this.zero, i = c.i; for (const k of [this.body, this.glass, this.head, this.tail, this.sh]) k.setMatrixAt(i, z); for (let j = 0; j < 4; j++) this.wh.setMatrixAt(i * 4 + j, z); this.bl.setMatrixAt(i * 2, z); this.bl.setMatrixAt(i * 2 + 1, z); if (c.t === 3) this.trk.setMatrixAt(c.vi, z); if (c.t === 4) this.bus.setMatrixAt(c.vi, z); }
-  put(c, m, bk) {
-    const K = c.K, i = c.i, a = this.m2, b = this.m3, v = this.v, [sx, sy, sz] = K.sc, big = c.t > 2; if (big) { this.body.setMatrixAt(i, this.zero); this.glass.setMatrixAt(i, this.zero); (c.t === 3 ? this.trk : this.bus).setMatrixAt(c.vi, m); } else { a.copy(m).scale(v.set(sx, sy, sz)); this.body.setMatrixAt(i, a); this.glass.setMatrixAt(i, a); }
-    if (big) a.copy(m).scale(v.set(c.t === 4 ? 1.45 : .98, c.t === 4 ? 1.12 : 1, K.len / 4.55)); this.head.setMatrixAt(i, a); this.tail.setMatrixAt(i, a); this.sh.setMatrixAt(i, a);
-    let j = 0; const ws = K.wr / .32; for (const z of K.ax) for (const s of [-1, 1]) { b.makeRotationFromEuler(this.e.set(-c.spin % 6.2832, j < 2 ? -c.st : 0, 0)).scale(v.set(1, ws, ws)).setPosition(s * K.tw * sx, K.wr, z * (big ? 1 : sz)); a.multiplyMatrices(m, b); this.wh.setMatrixAt(i * 4 + j++, a); }
-    // 방향지시등
-    const g = c.q[0], h = g.cv ? g : c.s > g.s1 - 45 ? g : null, dirn = !h ? (Math.abs(c.lv || 0) > .35 ? Math.sign(c.lv) : 0) : h.m === 1 ? -1 : h.m === 4 ? 1 : 0; for (const q of [0, 1]) { if (dirn && bk) { b.makeTranslation(dirn * (K.len > 9 ? 1.1 : .76) * sx, .78 * sy, (q ? 1 : -1) * (K.len / 2 - .06)); a.multiplyMatrices(m, b); this.bl.setMatrixAt(i * 2 + q, a); } else this.bl.setMatrixAt(i * 2 + q, this.zero); }
+  /** 가까운 차는 자세히, 먼 차는 간단한 모양으로 앞에서부터 빈틈없이 채워 그린다 */
+  draw(px, pz, bk) {
+    const n = { f: 0, l: 0, s: 0, w: 0, b: 0, t3: 0, t4: 0, t5: 0, c: 0 }, a = this.m2, b = this.m3, v = this.v, col = this.c;
+    for (const c of this.cars) {
+      if (c.dead || !c.m) continue; const K = c.K, m = c.m, [sx, sy, sz] = K.sc, big = c.t > 2, full = c.D2 < FULL * FULL; a.copy(m).scale(v.set(sx, sy, sz));
+      if (big) { const M = c.t === 3 ? this.trk : c.t === 4 ? this.bus : this.crg, k = 't' + c.t; if (n[k] >= (c.t === 4 ? 12 : 14)) continue; M.setMatrixAt(n[k]++, m); }
+      else if (full) { this.body.setMatrixAt(n.f, a); this.body.setColorAt(n.f, c.col); this.glass.setMatrixAt(n.f++, a); } else { this.low.setMatrixAt(n.l, a); this.low.setColorAt(n.l++, c.col); }
+      if (c.tx && full && n.c < 20) this.cap.setMatrixAt(n.c++, a);
+      if (big) a.copy(m).scale(v.set(c.t === 4 ? 1.45 : .98, c.t === 4 ? 1.12 : 1, K.len / 4.55)); this.head.setMatrixAt(n.s, a); this.tail.setMatrixAt(n.s, a); this.tail.setColorAt(n.s, col.set(c.b ? '#ffffff' : '#6a6a6a')); this.sh.setMatrixAt(n.s++, a);
+      if (full || big && c.D2 < 26000) { const ws = K.wr / .32; let j = 0; for (const z of K.ax) for (const s of [-1, 1]) { b.makeRotationFromEuler(this.e.set(-c.spin % 6.2832, j++ < 2 ? -c.st : 0, 0)).scale(v.set(1, ws, ws)).setPosition(s * K.tw * sx, K.wr, z * (big ? 1 : sz)); a.multiplyMatrices(m, b); this.wh.setMatrixAt(n.w++, a); } }
+      // 방향지시등
+      const g = c.q[0], h = g.cv ? g : c.s > g.s1 - 45 ? g : null, dirn = !h ? (Math.abs(c.lv || 0) > .35 ? Math.sign(c.lv) : 0) : h.m === 1 ? -1 : h.m === 4 ? 1 : 0; if (dirn && bk && c.D2 < 40000) for (const q of [0, 1]) { b.makeTranslation(dirn * (K.len > 9 ? 1.1 : .76) * sx, .78 * sy, (q ? 1 : -1) * (K.len / 2 - .06)); a.multiplyMatrices(m, b); this.bl.setMatrixAt(n.b++, a); }
+    }
+    for (const [k, i] of [[this.body, n.f], [this.glass, n.f], [this.low, n.l], [this.head, n.s], [this.tail, n.s], [this.sh, n.s], [this.wh, n.w], [this.bl, n.b], [this.trk, n.t3], [this.bus, n.t4], [this.crg, n.t5], [this.cap, n.c]]) { k.count = i; k.visible = i > 0; if (!i) continue; k.instanceMatrix.needsUpdate = true; if (k.instanceColor) k.instanceColor.needsUpdate = true; }
   }
   /** 플레이어와 부딪힘: 길이를 따라 놓은 원끼리 비교 */
-  collide(P) {
+  collide(P, solid = []) {
     const hx = Math.sin(P.th), hz = -Math.cos(P.th);
-    for (const c of this.cars) { if (c.dead || Math.abs(c.x - P.x) > 10 || Math.abs(c.z - P.z) > 10 || Math.abs(c.y - P.y) > 2) continue; const e = c.K.len / 2 - .95, n = Math.max(1, Math.round(e / 1.2));
-      for (const a of [-1.35, 0, 1.35]) for (let k = -n; k <= n; k++) { const b = e * k / n, dx = P.x + hx * a - c.x - c.hx * b, dz = P.z + hz * a - c.z - c.hz * b, d = Math.hypot(dx, dz), R = c.t === 4 ? 2.1 : 1.82; if (d < R && d > 0) return { nx: dx / d, nz: dz / d, pen: R - d, ov: c.v * (c.hx * dx + c.hz * dz) / d, arm: a, c }; } }
+    for (const L of [this.cars, solid]) for (const c of L) { if (c.dead || Math.abs(c.x - P.x) > 10 || Math.abs(c.z - P.z) > 10 || Math.abs(c.y - P.y) > 2) continue; const e = c.K.len / 2 - .95, n = Math.max(1, Math.round(e / 1.2));
+      for (const a of [-1.35, 0, 1.35]) for (let k = -n; k <= n; k++) { const b = e * k / n, dx = P.x + hx * a - c.x - c.hx * b, dz = P.z + hz * a - c.z - c.hz * b, d = Math.hypot(dx, dz), R = c.t === 4 ? 2.1 : c.thin ? 1.02 : 1.82; if (d < R && d > 0) return { nx: dx / d, nz: dz / d, pen: R - d, ov: c.v * (c.hx * dx + c.hz * dz) / d, arm: a, c }; } }
     return null;
   }
 }

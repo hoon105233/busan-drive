@@ -929,6 +929,64 @@ for g in getattr(fp,'geoms',[fp]):
         x0,z0,x1,z1=g.bounds;q=Point(rng.uniform(x0,x1),rng.uniform(z0,z1))
         if g.contains(q) and road.distance(q)>4 and land.contains(q): trees.append((q.x,q.y,2))
 log('trees',len(trees),'lamps',len(lamps))
+# ---------- 정류장·전봇대·세워 둔 차
+prk=[];poles=[];stops=[];sideP=side;shapely.prepare(sideP);shapely.prepare(land);RT=STRtree([e['L'] for e in edges]);pts_=[]
+def rect(x,z,t,hw,hl):
+    c,s=math.cos(t),math.sin(t);return Polygon([(x+c*a-s*b,z+s*a+c*b) for a,b in((hl,hw),(hl,-hw),(-hl,-hw),(-hl,hw))])
+def okcar(x,z,t,m=.25,walk=True):
+    q=rect(x,z,t,.95+m,2.3+m)
+    if hAt(x,z)>.35 or road.intersects(q) or (walk and sideP.intersects(q)) or not land.contains(q) or not DOM.contains(q): return False
+    return not any(B[k][4].intersects(q) for k in bu.query(q))
+near_=C.defaultdict(list)
+def free(x,z,d):
+    a,b=int(x//8),int(z//8)
+    return not any(math.dist((x,z),p)<d for i in(-1,0,1) for j in(-1,0,1) for p in near_[a+i,b+j])
+def addp(x,z,t,d):
+    if free(x,z,d): prk.append((x,z,t));near_[int(x//8),int(z//8)].append((x,z));return True
+for d in rd('infrastructure'):
+    p=d['properties'];g=proj(shape(d['geometry']))
+    if p.get('class')=='parking' and g.geom_type=='Polygon' and DOM.contains(g) and g.area>120:
+        r=g.minimum_rotated_rectangle.exterior.coords;a,b=max(zip(r,r[1:]),key=lambda q:math.dist(*q));t=math.atan2(b[1]-a[1],b[0]-a[0]);c,s_=math.cos(t),math.sin(t);o=g.centroid;R=math.dist(a,b);n=0
+        for row in range(-12,13):
+            y=(row//2)*16.4+(2.6 if row%2 else 7.8)
+            for i in range(int(-R/2/2.55),int(R/2/2.55)+1):
+                if rng.random()>.68 or n>70: continue
+                xx=o.x+c*i*2.55-s_*y;zz=o.y+s_*i*2.55+c*y;T=t+math.pi/2+(math.pi if rng.random()<.3 else 0)
+                if g.contains(rect(xx,zz,T,.9,2.2)) and okcar(xx,zz,T,.05,False) and addp(xx,zz,T,2.4): n+=1
+    if p.get('class')=='bus_stop':
+        if not DOM.contains(g): continue
+        best=None
+        for k in RT.query(g.buffer(24)):
+            e=edges[k]
+            if e['hi']>.06 or e['link'] or e['cls'] not in('secondary','tertiary','residential','unclassified'): continue
+            D_=e['L'].distance(g)+(0 if e['cls'] in('secondary','tertiary') else 8)
+            if best is None or D_<best[0]: best=(D_,e)
+        if not best: continue
+        e=best[1];d0=e['L'].project(g);d0=min(max(d0,min(25,e['L'].length/2)),max(e['L'].length-25,e['L'].length/2));a=e['L'].interpolate(max(0,d0-.5)).coords[0];b=e['L'].interpolate(d0+.5).coords[0];l=math.dist(a,b) or 1;dx,dz=(b[0]-a[0])/l,(b[1]-a[1])/l;sg_=1 if e['dir'] or (g.x-a[0])*-dz+(g.y-a[1])*dx>0 else -1
+        for ex in(1.7,2.3,3,3.8,4.8):
+            o=sg_*(e['w']/2+ex);x,z=a[0]-dz*o,a[1]+dx*o;t=math.atan2(dz*sg_,dx*sg_);q=rect(x,z,t,.75,2.2)
+            if not road.intersects(q) and land.contains(q) and not any(B[k][4].intersects(q) for k in bu.query(q)) and hAt(x,z)<.5 and all(math.dist((x,z),s[:2])>30 for s in stops): stops.append((x,z,t));break
+for e in edges:
+    if e['hi']>.06 or e['link'] or e['cls'] not in('residential','unclassified','living_street','service'): continue
+    LL=e['L'].length
+    if LL<18: continue
+    def at(d,o):
+        a=e['L'].interpolate(d).coords[0];b=e['L'].interpolate(min(LL,d+.6)).coords[0];a0=e['L'].interpolate(max(0,d-.6)).coords[0];l=math.dist(a0,b) or 1;dx,dz=(b[0]-a0[0])/l,(b[1]-a0[1])/l;return a[0]-dz*o,a[1]+dx*o,math.atan2(dz,dx)
+    dn=0
+    for s in(1,-1):
+        d=8+rng.random()*4
+        while d<LL-8:
+            x,z,t=at(d,s*(e['w']/2+1.3))
+            if rng.random()<.62 and okcar(x,z,t,.12): addp(x,z,t+(math.pi if s<0 else 0),4.7)
+            d+=5.7+(rng.random()<.2)*6
+    if e['cls']=='service': continue
+    last=None
+    for d in np.arange(6,LL-4,30):
+        for s in(1,-1):
+            x,z,t=at(d,s*(e['w']/2+.45));q=Point(x,z)
+            if road.distance(q)<.2 or not land.contains(q) or not DOM.contains(q) or not free(x,z,3.0) or any(B[k][4].distance(q)<.3 for k in bu.query(q.buffer(1))) or any(math.dist((x,z),p[:2])<14 for p in poles[-400:]): continue
+            poles.append((x,z,t,1 if last is not None and d-last<34 else 0));last=d;break
+log('parked',len(prk),'poles',len(poles),'stops',len(stops))
 # ---------- output
 bio=bytearray();man={}
 def put(name,arr):
@@ -946,6 +1004,7 @@ def pack(V): a=np.array(V,np.float32);return a
 put('ev',pack(EV));put('ei',np.array(EI,np.uint32));put('mv',pack(MV));put('mi',np.array(MI,np.uint32))
 put('hm',np.round(HM*10).astype(np.uint16));put('mask',np.packbits(M))
 put('coast',np.array(CW,np.float32));put('pill',np.array(pill,np.float32));put('trees',np.array(trees,np.float32));put('lamps',np.array(lamps,np.float32))
+put('park',np.array(prk,np.float32));put('poles',np.array(poles,np.float32));put('stops',np.array(stops,np.float32))
 names=sorted({e['name'] for e in edges});ni={n:i for i,n in enumerate(names)};nid={n:i for i,n in enumerate(A)}
 ep=[];eh=[]
 for e in edges:
@@ -957,6 +1016,14 @@ for b in B:
     bh+=[b[0],b[1],b[2],len(b[3])]
     for x,z in b[3]: bp+=[x,z]
 put('bh',np.array(bh,np.float32));put('bp',np.round(np.array(bp)*8).astype(np.int16))
+nw=sum(len(b[3]) for b in B);wx=np.zeros((nw,2));k=0
+for b in B:
+    P_=b[3]
+    for i,(x,z) in enumerate(P_):
+        x2,z2=P_[(i+1)%len(P_)];l=math.dist((x,z),(x2,z2)) or 1;nx_,nz__=(z2-z)/l,-(x2-x)/l;mx_,mz_=(x+x2)/2,(z+z2)/2
+        if b[4].contains(Point(mx_+nx_*.3,mz_+nz__*.3)): nx_,nz__=-nx_,-nz__
+        wx[k]=(mx_+nx_*5.5,mz_+nz__*5.5);k+=1
+bf=shapely.dwithin(road,shapely.points(wx),4.5);log('street walls',int(bf.sum()),'of',nw);put('bf',bf.astype(np.uint8))
 sg=[];sa=[]
 for x,z,ap in sigs:
     sg+=[x,z,len(sa)//8,len(ap)]

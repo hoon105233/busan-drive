@@ -11,7 +11,7 @@ export const TIMES = {
 export const U = {
   uTop: { value: C('#000') }, uHor: { value: C('#000') }, uFog: { value: C('#000') }, uSun: { value: C('#fff') }, uSunD: { value: new THREE.Vector3(0, 1, 0) },
   uAmb: { value: 1 }, uDif: { value: 1 }, uTint: { value: C('#fff') }, uNight: { value: 0 }, uSea: { value: C('#000') }, uTime: { value: 0 }, uFogD: { value: 1500 },
-  uCar: { value: new THREE.Vector4() }, uCarY: { value: 0 }, uBeam: { value: 0 }, uSh: { value: new THREE.Vector3() },
+  uCar: { value: new THREE.Vector4() }, uCarY: { value: 0 }, uBeam: { value: 0 }, uNz: { value: null }, uSg: { value: null }, uNm: { value: null }, uSh: { value: new THREE.Vector3() },
 };
 export function setTime(k) { const t = TIMES[k]; U.uTop.value.copy(t.top); U.uHor.value.copy(t.hor); U.uFog.value.copy(t.fog); U.uSun.value.copy(t.sun); U.uSunD.value.copy(t.sunD); U.uAmb.value = t.amb; U.uDif.value = t.dif; U.uTint.value.copy(t.tint); U.uNight.value = t.night; U.uSea.value.copy(t.sea); U.uSh.value.set(...t.sh); }
 
@@ -24,7 +24,7 @@ float beam(vec3 w){ if(uBeam<.5) return 0.; vec2 d=w.xz-uCar.xy; float f=dot(d,u
 export const mat = (vs, fs, o = {}) => new THREE.ShaderMaterial({ uniforms: { ...U, ...(o.uniforms || {}) }, vertexShader: COMMON + vs, fragmentShader: COMMON + fs, ...o, ...(o.uniforms ? { uniforms: { ...U, ...o.uniforms } } : {}) });
 
 /* 정점 색 + 인스턴스 색을 쓰는 공용 재질 */
-const OBJ_V = `
+export const OBJ_V = `
 #ifdef USE_INSTANCING_COLOR
 #define HASC
 #endif
@@ -84,20 +84,20 @@ function addShadow(scene, W, m, far) {
 }
 
 const GROUND_FS = `
-uniform vec3 uPal[22]; varying vec2 vU; varying float vK; varying vec3 vW;
+uniform vec3 uPal[22]; uniform sampler2D uNz; varying vec2 vU; varying float vK; varying vec3 vW;
 void main(){ int k=int(vK+.5); float u=vU.x;
  if(k==8 && mod(u,8.)>3.2) discard;
  if(k==10 && mod(u,1.)>.5) discard;
  if(k>16&&k<19&&!gl_FrontFacing) discard;
  vec3 c=uPal[k]; if(k>19&&mod(u,6.)<.9) c=vec3(.92);
  vec3 n=vec3(0.,1.,0.); if(k==13) n=vec3(.3,.3,.3); if(k==14) n=vec3(0.,-1.,0.);
- float g=fract(sin(dot(floor(vW.xz*1.5),vec2(12.98,78.23)))*43758.5); float near=1.-smoothstep(20.,90.,distance(vW,cameraPosition));
- if(k<4||k==5||k==11||k==16) c*=1.-.07*g*near; if(k==4||k==19){ vec2 q=abs(fract(vW.xz/1.2)-.5); c*=1.-.13*step(.46,max(q.x,q.y))*(1.-smoothstep(10.,45.,distance(vW,cameraPosition))); }
+ vec3 n1=texture2D(uNz,vW.xz/5.3).rgb,n2=texture2D(uNz,vW.zx/47.).rgb;
+ if(k==5||k==9) c*=.76+.3*n2.r+.2*n1.g; else if(k<4||k==11||k==16) c*=.72+.34*n2.r+.24*n1.g; else if(k>5&&k<11||k>19) c*=.8+.26*n1.g-.1*step(.62,n1.r); else c*=.86+.16*n2.r+.1*n1.g; if(k==4||k==19){ vec2 b=vW.xz/vec2(.42,.21); b.x+=.5*mod(floor(b.y),2.); vec2 bf=abs(fract(b)-.5); float nb=1.-smoothstep(6.,22.,distance(vW,cameraPosition)); c*=1.-nb*(.14*step(.45,max(bf.x*.98,bf.y))+.1*fract(sin(dot(floor(b),vec2(12.98,78.23)))*43758.5)); vec2 q=abs(fract(vW.xz/1.2)-.5); c*=1.-.13*step(.46,max(q.x,q.y))*(1.-smoothstep(10.,45.,distance(vW,cameraPosition))); }
  vec3 o=lit(c,n);
  o+=c*uNight*vec3(.30,.22,.13)*(k==5||k==4||k>14||k==6||k==7||k==8||k==10?1.:.25);
  o+=c*vec3(1.35,1.25,1.05)*beam(vW)*(.12+uNight*.75)*(k>11&&k<15?.3:1.);
  gl_FragColor=vec4(fogit(o,vW),1.); }`;
-const PAL = ['#a2a78f', '#7fa468', '#e6d3a0', '#b9b2a6', '#aeaaa1', '#3b3d42', '#eef0ee', '#f2b632', '#eef0ee', '#4a86a8', '#eef0ee', '#5f8a55', '#c7ccd0', '#a4a8ac', '#6d7278', '#d9d6ce', '#6f9a58', '#a9a69d', '#a9a69d', '#bdbab2', '#d9637e', '#1f9a63'].map(C);
+const PAL = ['#a9a698', '#7fa468', '#e6d3a0', '#b9b2a6', '#aeaaa1', '#3b3d42', '#eef0ee', '#f2b632', '#eef0ee', '#4a86a8', '#eef0ee', '#5f8a55', '#c7ccd0', '#a4a8ac', '#6d7278', '#d9d6ce', '#6f9a58', '#a9a69d', '#a9a69d', '#bdbab2', '#d9637e', '#1f9a63'].map(C);
 
 export function buildWorld(D, roads, scene) {
   const W = { tiles: [], chunks: [], shadows: [] }, M = D.meta;
@@ -121,7 +121,7 @@ export function buildWorld(D, roads, scene) {
   const pal = { uPal: { value: PAL } };
   // 땅은 깊이를 남겨 바다·하늘이 가려진 곳을 다시 칠하지 않게 하고, 그 위 도로·차선은 덧칠만 한다
   const GV = `attribute vec4 a; varying vec2 vU; varying float vK; varying vec3 vW; void main(){ vec4 p=modelMatrix*vec4(a.x/80.,a.w>14.5&&a.w<19.5&&a.w!=17.?.14:0.,a.y/80.,1.); vW=p.xyz; vU=vec2(a.z/50.,0.); vK=a.w; gl_Position=projectionMatrix*viewMatrix*p; }`;
-  const base = mat(GV, GROUND_FS, { uniforms: pal, side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: 2, polygonOffsetUnits: 16 }), over = mat(GV, GROUND_FS, { uniforms: pal, side: THREE.DoubleSide, depthWrite: false });
+  const base = mat(GV, GROUND_FS, { uniforms: pal, side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: 2, polygonOffsetUnits: 16 }), over = mat(GV, GROUND_FS, { uniforms: pal, side: THREE.DoubleSide, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -4, polygonOffsetUnits: -16 });
   const big = new Map(); // 땅 면은 가벼우니 2.5km 묶음으로 합쳐 그리기 횟수를 줄인다
   for (const [x, z, vo, vn, io, ino] of M.tiles) {
     const at = new THREE.BufferAttribute(D.tv.subarray(vo * 4, (vo + vn) * 4), 4), src = D.ti.subarray(io, io + ino), ix = new THREE.BufferAttribute(vn < 65536 ? new Uint16Array(src) : src, 1);
@@ -163,44 +163,64 @@ export function buildWorld(D, roads, scene) {
 }
 
 function buildBuildings(D, scene, W) {
-  const h = D.bh, bp = D.bp, nb = h.length / 4; let tot = 0; for (let k = 0; k < h.length; k += 4) tot += h[k + 3] * (h[k + 2] === 4 ? 6 : 5);
+  const h = D.bh, bp = D.bp, nb = h.length / 4, prot = W.prot = []; let tot = 0; for (let k = 0; k < h.length; k += 4) tot += h[k + 3] * (h[k + 2] === 4 ? 6 : 5) + (h[k + 2] === 6 || h[k + 2] === 0 ? 40 : 0);
   const P = new Float32Array(tot * 3), N = new Int8Array(tot * 4), Col = new Uint8Array(tot * 4), A = new Uint16Array(tot * 4), I = [[], []]; let v = 0, o = 0;
-  const pal = [[.86, .83, .77], [.78, .80, .82], [.90, .88, .84], [.72, .70, .68], [.83, .77, .71]];
-  const low = [[.66, .42, .34], [.72, .50, .40], [.84, .80, .73], [.76, .75, .73], [.89, .87, .82], [.62, .60, .58], [.80, .70, .58], [.58, .38, .33]], roofs = [[.36, .56, .42], [.40, .60, .47], [.62, .62, .60], [.55, .54, .53], [.48, .40, .37]];
-  const put = (x, y, z, nx, ny, nz, c, u, w, ty, id) => { P[v * 3] = x; P[v * 3 + 1] = y; P[v * 3 + 2] = z; N[v * 4] = nx * 127; N[v * 4 + 1] = ny * 127; N[v * 4 + 2] = nz * 127; Col[v * 4] = c[0] * 255; Col[v * 4 + 1] = c[1] * 255; Col[v * 4 + 2] = c[2] * 255; A[v * 4] = Math.min(65535, u * 32); A[v * 4 + 1] = Math.min(65535, w * 32); A[v * 4 + 2] = ty; A[v * 4 + 3] = id; return v++; };
+  // 아파트는 밝은 도장 벽, 저층은 벽돌·타일·도장 벽
+  const pal = [[.90, .88, .83], [.86, .87, .88], [.93, .91, .86], [.84, .80, .73], [.88, .83, .77], [.80, .82, .84]];
+  const low = [[.62, .36, .28], [.68, .45, .35], [.86, .83, .77], [.78, .77, .75], [.92, .90, .86], [.58, .57, .56], [.80, .72, .62], [.52, .34, .29], [.88, .86, .80], [.70, .72, .74]], roofs = [[.30, .52, .38], [.33, .56, .42], [.60, .60, .58], [.52, .52, .51], [.36, .50, .40]];
+  let wl = 0; const put = (x, y, z, nx, ny, nz, c, u, w, ty, id) => { const f = Math.min(255, Math.floor(wl)); P[v * 3] = x; P[v * 3 + 1] = y; P[v * 3 + 2] = z; N[v * 4] = nx * 127; N[v * 4 + 1] = ny * 127; N[v * 4 + 2] = nz * 127; N[v * 4 + 3] = Math.min(127, (wl - f) * 127); Col[v * 4] = c[0] * 255; Col[v * 4 + 1] = c[1] * 255; Col[v * 4 + 2] = c[2] * 255; Col[v * 4 + 3] = f; A[v * 4] = Math.min(65535, u * 32); A[v * 4 + 1] = Math.min(65535, w * 32); A[v * 4 + 2] = ty; A[v * 4 + 3] = id; return v++; };
+  /** 옥상 위 상자(옥탑, 물탱크) */
+  const cap = (J, cx, cz, y, w, d, hh, a, c, id) => { const ca = Math.cos(a), sa = Math.sin(a), R = [[-1, -1], [1, -1], [1, 1], [-1, 1]].map(([i, j]) => [cx + ca * i * w / 2 - sa * j * d / 2, cz + sa * i * w / 2 + ca * j * d / 2]); wl = 0; for (let i = 0; i < 4; i++) { const p = R[i], q = R[(i + 1) % 4], l = Math.hypot(q[0] - p[0], q[1] - p[1]), nx = (q[1] - p[1]) / l, nz = -(q[0] - p[0]) / l, k = put(p[0], y, p[1], nx, 0, nz, c, 0, 9, 7, id); put(q[0], y, q[1], nx, 0, nz, c, 0, 9, 7, id); put(p[0], y + hh, p[1], nx, 0, nz, c, 0, 9, 7, id); put(q[0], y + hh, q[1], nx, 0, nz, c, 0, 9, 7, id); J.push(k, k + 2, k + 1, k + 1, k + 2, k + 3); } const k = put(R[0][0], y + hh, R[0][1], 0, 1, 0, c, 0, 9, 7, id); for (let i = 1; i < 4; i++) put(R[i][0], y + hh, R[i][1], 0, 1, 0, c, 0, 9, 7, id); J.push(k, k + 1, k + 2, k, k + 2, k + 3); };
   for (let id = 0; id < nb; id++) {
-    const k = id * 4, y = h[k], H = h[k + 1], ty = h[k + 2], n = h[k + 3], pts = []; for (let i = 0; i < n; i++) pts.push(new THREE.Vector2(bp[o + i * 2] / 8, bp[o + i * 2 + 1] / 8)); o += n * 2;
-    const s = Math.abs((Math.sin(id * 127.1) * 43758.5) % 1), s2 = (s * 97) % 1; let col = pal[Math.floor(s * 5)], y0 = y, y1 = y + H, rc = col; const J = I[ty === 6 ? 1 : 0];
-    if (ty === 1) col = s < .5 ? [.36, .50, .62] : [.45, .56, .62]; if (ty === 2) col = [.80, .84, .88]; if (ty === 3) col = [.88, .87, .85]; if (ty === 5) col = [.75, .83, .84]; rc = col.map((q) => q * .82);
-    if (ty === 4) { y0 = 24; y1 = 30; col = rc = [.92, .93, .95]; } if (ty === 6) { col = low[Math.floor(s * 8)]; rc = roofs[Math.floor(s2 * 5)]; }
-    if (THREE.ShapeUtils.area(pts) < 0) pts.reverse(); const yb = y0 - (y > 0 ? 12 : 0); let u = 0;
+    const k = id * 4, y = h[k], H = h[k + 1], ty = h[k + 2], n = h[k + 3], pts = [], fl = []; for (let i = 0; i < n; i++) { pts.push(new THREE.Vector2(bp[o + i * 2] / 8, bp[o + i * 2 + 1] / 8)); fl.push(D.bf[o / 2 + i]); } o += n * 2;
+    const s = Math.abs((Math.sin(id * 127.1) * 43758.5) % 1), s2 = (s * 97) % 1; let col = pal[Math.floor(s * 6)], y0 = y, y1 = y + H, rc = col; const J = I[ty === 6 ? 1 : 0];
+    if (ty === 1) col = s < .5 ? [.36, .50, .62] : [.45, .56, .62]; if (ty === 2) col = [.80, .84, .88]; if (ty === 3) col = [.88, .87, .85]; if (ty === 5) col = [.75, .83, .84]; rc = col.map((q) => q * .8);
+    if (ty === 4) { y0 = 24; y1 = 30; col = rc = [.92, .93, .95]; } if (ty === 6) { col = low[Math.floor(s * 10)]; rc = roofs[Math.floor(s2 * 5)]; }
+    if (THREE.ShapeUtils.area(pts) < 0) { pts.reverse(); fl.reverse(); fl.push(fl.shift()); } const yb = y0 - (y > 0 ? 12 : 0), hc = 32 * Math.floor(Math.min(H, 1000) / 2); let u = 0, best = 0, ba = 0, sx = 0, sz = 0;
     for (let i = 0; i < n; i++) {
-      const a = pts[i], b = pts[(i + 1) % n], l = a.distanceTo(b) || 1, nx = (b.y - a.y) / l, nz = -(b.x - a.x) / l, q = put(a.x, yb, a.y, nx, 0, nz, col, u, 0, ty, id);
-      put(b.x, yb, b.y, nx, 0, nz, col, u + l, 0, ty, id); put(a.x, y1, a.y, nx, 0, nz, col, u, y1 - y0, ty, id); put(b.x, y1, b.y, nx, 0, nz, col, u + l, y1 - y0, ty, id); J.push(q, q + 2, q + 1, q + 1, q + 2, q + 3); u += l;
+      const a = pts[i], b = pts[(i + 1) % n], l = a.distanceTo(b) || 1, nx = (b.y - a.y) / l, nz = -(b.x - a.x) / l, T = ty + 16 * fl[i] + hc; wl = l; const q = put(a.x, yb, a.y, nx, 0, nz, col, l, 0, T, id);
+      put(b.x, yb, b.y, nx, 0, nz, col, 0, 0, T, id); put(a.x, y1, a.y, nx, 0, nz, col, l, y1 - y0, T, id); put(b.x, y1, b.y, nx, 0, nz, col, 0, y1 - y0, T, id); J.push(q, q + 2, q + 1, q + 1, q + 2, q + 3); u += l; if (l > best) { best = l; ba = Math.atan2(b.y - a.y, b.x - a.x); } sx += a.x / n; sz += a.y / n;
+      // 상가 모서리에 층층이 달린 돌출 간판
+      if (ty === 6 && fl[i] && l > 5 && s2 < .62 && y < 1) { const c = Math.min(4, Math.floor((H - 3.4) / 1.15)); for (let j = 0; j < c; j++) { const r = Math.abs(Math.sin(id * 3.3 + i * 7.1 + j * 1.7) * 999) % 1; if (r < .2) continue; const e = (id * 5 + i * 3 + j * 11) % 24 + 8, w = .9; prot.push({ x: a.x + (b.x - a.x) * .35 / l + nx * (.12 + w / 2), y: 3.9 + j * 1.12, z: a.y + (b.y - a.y) * .35 / l + nz * (.12 + w / 2), dx: (b.x - a.x) / l, dz: (b.y - a.y) / l, s: w, h: 1.05, i: e }); } }
     }
-    const f = n === 4 ? [[0, 1, 2], [0, 2, 3]] : THREE.ShapeUtils.triangulateShape(pts, []); let q = v; for (const p of pts) put(p.x, y1, p.y, 0, 1, 0, rc, 0, 0, ty === 4 ? 14 : 10, id); for (const [a, b, c] of f) J.push(q + a, q + b, q + c);
+    wl = 0; const f = n === 4 ? [[0, 1, 2], [0, 2, 3]] : THREE.ShapeUtils.triangulateShape(pts, []); let q = v; for (const p of pts) put(p.x, y1, p.y, 0, 1, 0, rc, 0, 0, ty === 4 ? 14 : 10, id); for (const [a, b, c] of f) J.push(q + a, q + b, q + c);
     if (ty === 4) { q = v; for (const p of pts) put(p.x, y0, p.y, 0, -1, 0, col, p.x + 500, p.y + 2500, 15, id); for (const [a, b, c] of f) J.push(q + a, q + b, q + c); }
+    if ((ty === 6 && s2 < .72 || ty === 0) && best > 7) { let inn = false; for (let i = 0, j = n - 1; i < n; j = i++) if (pts[i].y > sz !== pts[j].y > sz && sx < (pts[j].x - pts[i].x) * (sz - pts[i].y) / (pts[j].y - pts[i].y) + pts[i].x) inn = !inn;
+      if (inn) { if (ty === 0) cap(J, sx, sz, y1, 7, 5, 4.2, ba, col, id); else { cap(J, sx, sz, y1, 3.4, 2.8, 2.5, ba, col, id); if (s < .7) cap(J, sx + Math.cos(ba) * 2.9, sz + Math.sin(ba) * 2.9, y1, 1.5, 1.5, 1.5, ba, s < .35 ? [.90, .74, .20] : [.25, .47, .70], id); } } }
   }
   const at = { position: new THREE.BufferAttribute(P, 3), normal: new THREE.BufferAttribute(N, 4, true), color: new THREE.BufferAttribute(Col, 4, true), a: new THREE.BufferAttribute(A, 4) };
-  const m = mat(`attribute vec4 a; attribute vec3 color; varying vec4 vA; varying vec3 vC,vN,vW; void main(){ vA=vec4(a.xy/32.,a.zw); vC=color; vN=normal; vW=position; gl_Position=projectionMatrix*viewMatrix*vec4(position,1.); }`,
-    `varying vec4 vA; varying vec3 vC,vN,vW; float h2(vec2 p){ return fract(sin(dot(p,vec2(12.98,78.23)))*43758.5); }
-    void main(){ vec3 n=normalize(vN); vec3 c=vC; float ty=vA.z, id=floor(vA.w+.5); vec3 e=vec3(0.); float dist=distance(vW,cameraPosition);
-     if(ty<7. && ty!=4.){ bool gl=ty>.5&&ty<1.5, lo6=ty>5.5; vec2 s=gl?vec2(1./2.4,1./3.8):lo6?vec2(1./2.9,1./3.1):vec2(1./3.4,1./3.); if(ty>1.5&&ty<5.5) s=vec2(1./7.,1./6.); vec2 q=vA.xy*s, f=fract(q), i=floor(q);
-      vec2 lo=gl?vec2(.06,.14):lo6?vec2(.24,.32):vec2(.14,.3), hi=gl?vec2(.94,.95):lo6?vec2(.78,.8):vec2(.86,.82); vec2 w=fwidth(q); float aa=clamp(1.3-max(w.x,w.y)*1.6,0.,1.);
-      bool shop=lo6&&vA.y<3.3&&h2(vec2(id,7.))<.62; float win,avg; float r=h2(i+id*3.);
-      if(shop){ vec2 g=vec2(fract(vA.x/5.2),vA.y); float un=floor(vA.x/5.2); vec3 sg=.5+.42*cos(6.28*(h2(vec2(un,id))+vec3(0.,.33,.67))); sg=mix(sg,vec3(.93),step(.7,h2(vec2(id,un+3.))));
-       float pane=step(.05,g.x)*step(g.x,.95)*step(.25,g.y)*step(g.y,2.35); float sign_=step(.03,g.x)*step(g.x,.97)*step(2.5,g.y)*step(g.y,3.2); float op=step(.3,h2(vec2(un+9.,id)));
-       c=mix(c*.8,vec3(.16,.2,.24)+uHor*.12,pane); c=mix(c,sg,sign_); e+=(sg*sign_*.85+vec3(1.,.82,.55)*pane*.75)*op*uNight; }
-      else { win=step(lo.x,f.x)*step(f.x,hi.x)*step(lo.y,f.y)*step(f.y,hi.y); avg=(hi.x-lo.x)*(hi.y-lo.y); float k=mix(avg,win,aa);
-       float fr=(step(lo.x-.04,f.x)*step(f.x,hi.x+.04)*step(lo.y-.05,f.y)*step(f.y,hi.y+.05)-win)*aa; c*=1.+fr*.13; c*=1.-.1*aa*step(.94,f.y); if(!gl) c*=1.-.08*aa*step(hi.x,f.x)*step(.5,fract(q.x*.25));
-       vec3 gc=mix(uTop,uHor,.35+.35*r*aa)*.55+vec3(.05,.07,.1); gc*=1.-.25*aa*step(.48,f.x)*step(f.x,.52); c=mix(c,gc,k*(gl?.66:.8)); float on=mix(.35,step(lo6?.7:.62,r),aa); e=mix(vec3(1.,.72,.38),vec3(.85,.9,1.),step(.88,r))*on*k*uNight*(lo6?.7:.85)*(.75+.25*h2(i.yx+id)); }
-      c*=mix(.72,1.,smoothstep(0.,lo6?5.:16.,vA.y)); }
-     else if(ty>9.5&&ty<10.5) c*=.93+.07*h2(floor(vW.xz*.7));
+  const m = mat(`attribute vec4 a; varying vec4 vA; varying vec4 vC; varying vec3 vN,vW; void main(){ vA=vec4(a.xy/32.,a.zw); vC=color; vN=normal; vC.a=floor(color.a*255.+.5)+instW; vW=position; gl_Position=projectionMatrix*viewMatrix*vec4(position,1.); }`.replace('instW', 'nw').replace('attribute vec4 a;', 'attribute vec4 a; attribute vec4 color; attribute float nw;'),
+    `uniform sampler2D uNz,uSg,uNm; varying vec4 vA; varying vec4 vC; varying vec3 vN,vW; float h2(vec2 p){ return fract(sin(dot(p,vec2(12.98,78.23)))*43758.5); }
+    float bx(vec2 p,vec2 a,vec2 b){ return step(a.x,p.x)*step(p.x,b.x)*step(a.y,p.y)*step(p.y,b.y); }
+    vec4 sg(vec2 g,float r,vec2 dx,vec2 dy){ float i=floor(r*47.99); vec2 o=vec2(mod(i,3.),floor(i/3.)),s=vec2(1./3.,1./16.); return textureGrad(uSg,(o+vec2(g.x,1.-g.y)*.98+.01)*s,dx*s,dy*s); }
+    void main(){ vec3 n=normalize(vN); vec3 c=vC.rgb; float z=floor(vA.z+.5),ty=mod(z,16.),fl=mod(floor(z/16.),2.),H=floor(z/32.)*2.,id=floor(vA.w+.5),L=max(vC.a,.5); vec3 e=vec3(0.); float dist=distance(vW,cameraPosition); vec2 q0=vA.xy; vec2 ddx=dFdx(q0),ddy=dFdy(q0); float dirt=texture2D(uNz,vec2(q0.x+id*3.,q0.y)/19.).r; float glos=0.;
+     if(ty<7. && ty!=4.){ bool gl=ty>.5&&ty<1.5, lo6=ty>5.5, ap=ty<.5; float r1=h2(vec2(id,1.)),r2=h2(vec2(id,2.)); bool shopB=lo6&&r1<.6;
+      vec2 s=ap?vec2(3.9,2.9):gl?vec2(2.4,3.8):lo6?vec2(shopB?2.3:3.1,3.1):vec2(7.,6.); float bays=max(1.,floor(L/s.x+.35)); vec2 q=vec2(q0.x/L*bays,q0.y/s.y),f=fract(q),i=floor(q); vec2 w=fwidth(vec2(q0.x/L*bays,q0.y/s.y)); float aa=clamp(1.3-max(w.x,w.y)*1.6,0.,1.); float r=h2(i+id*3.),top=H-q0.y;
+      vec2 lo=ap?vec2(.06,.3):gl?vec2(.06,.14):lo6?(shopB?vec2(.07,.3):vec2(.26,.32)):vec2(.14,.3), hi=ap?vec2(.94,.9):gl?vec2(.94,.95):lo6?(shopB?vec2(.93,.84):vec2(.76,.8)):vec2(.86,.82); float win=bx(f,lo,hi),avg=(hi.x-lo.x)*(hi.y-lo.y); float on=0.; bool blank=false;
+      if(ap){ // 한국 아파트: 옆벽은 창 없이 동 번호, 앞은 층마다 이어진 발코니 창
+       vec3 ac=r2<.3?vec3(.45,.55,.64):r2<.5?vec3(.62,.52,.42):r2<.65?vec3(.42,.52,.46):r2<.8?vec3(.52,.53,.56):r2<.9?vec3(.66,.44,.36):vec3(.74,.68,.55);
+       if(L<15.5&&L>8.&&r1<.9){ blank=true; win=0.; avg=0.; float cx=abs(q0.x-L*.5); c=mix(c,ac,step(cx,L*.16)*.7); c=mix(c,ac*.8,step(top,3.)*.6); float nn=101.+floor(mod(id*7.,19.)); vec2 g=vec2((q0.x-L*.5)/6.6+.5,(q0.y-(H-13.))/2.6); if(g.x>0.&&g.x<1.&&g.y>0.&&g.y<1.){ float k=floor(g.x*4.); float dg=k<.5?floor(nn/100.):k<1.5?mod(floor(nn/10.),10.):mod(nn,10.); float fx=fract(g.x*4.); vec2 uu=k>2.5?vec2((928.+fx*96.)/1024.,1.-g.y):vec2((dg+fx)*93./1024.,1.-g.y); float t=textureLod(uNm,uu,dist>160.?2.:0.).a; c=mix(c,vec3(.13,.16,.2),t*.85); }
+        c*=1.-.07*aa*step(.95,f.y); }
+       else { float core=step(.5,mod(i.x+floor(r2*5.),5.))<.5?1.:0.; if(core>.5){ win=bx(f,vec2(.36,.4),vec2(.64,.78)); avg=.12; c=mix(c,ac,.55);} c=mix(c,ac*.75+.1,step(q0.y,5.8)*.6); c*=1.-.2*aa*bx(f,vec2(0.,.0),vec2(1.,.07))*(1.-core); }
+      }
+      float k=mix(avg,win,aa);
+      bool shop=lo6&&fl>.5&&q0.y<3.7&&(shopB||h2(vec2(id,7.))<.6);
+      if(shop){ float nu=max(1.,floor(L/4.7+.3)),x=q0.x/L*nu,un=floor(x); vec2 g=vec2(fract(x),q0.y); float ru=h2(vec2(un+3.,id)),op=step(.18,h2(vec2(un+9.,id))); float W0=L/nu;
+       float pane=bx(g,vec2(.04,.22),vec2(.96,2.5)); float mull=bx(vec2(fract(g.x*4.),g.y),vec2(.03,.22),vec2(.97,2.5)); vec3 inn=mix(vec3(.2,.17,.13),vec3(.42,.38,.32),texture2D(uNz,vec2(vA.x,vA.y*2.)/6.+ru).g)*(.55+.6*h2(floor(vec2(q0.x*1.7,g.y*2.3))+id)); vec3 pv=mix(inn,mix(uHor,uTop,.3),.28); if(op<.5) pv=vec3(.55,.56,.57)*(.86+.14*step(.5,fract(g.y*7.)));
+       c=mix(c*.72,pv,pane*mix(1.,mull,aa)); vec2 sx=vec2(1./W0/.98,1./.86); vec2 sp=vec2((g.x-.01)/.98,(g.y-2.68)/.86); if(sp.y>0.&&sp.y<1.&&sp.x>0.&&sp.x<1.){ vec3 t=sg(sp,ru,ddx*sx,ddy*sx).rgb; c=t; e+=t*.75*op*uNight; } e+=vec3(1.,.84,.6)*pane*.8*op*uNight*(.6+.4*inn.r); }
+      else { float fr=(bx(f,lo-vec2(.035,.05),hi+vec2(.035,.05))-win)*aa*(blank?0.:1.); c*=1.+fr*.12; c*=1.-.1*aa*step(.95,f.y);
+       bool sb=lo6&&fl>.5&&shopB&&i.y>.5&&i.y<4.&&q0.y>3.7; float nu=max(1.,floor(L/5.2+.3)),x=q0.x/L*nu,un=floor(x),rs=h2(vec2(un+id,i.y*3.1)); vec2 sp=vec2(fract(x),(f.y-.02)/.25); if(sb&&rs<.55&&sp.y>0.&&sp.y<1.&&top>1.2){ vec2 sx=vec2(nu/L,1./(.25*3.1)); vec3 t=sg(sp,fract(rs*37.),ddx*sx,ddy*sx).rgb; c=t; e+=t*.6*uNight; k=0.; }
+       vec3 v=normalize(vW-cameraPosition),rf=reflect(v,n); float fz=pow(1.-abs(dot(v,n)),3.); vec3 sky=mix(uHor,uTop,clamp(rf.y*1.5+.25,0.,1.)); float bl=ap||lo6?step(.55,h2(i.yx+id)):0.; vec3 gc=mix(vec3(.10,.13,.17)*(.7+.6*uAmb)+sky*(.22+.12*r*aa),vec3(.62,.60,.55)*(.35+uAmb*.6),bl*.32*aa); gc=mix(gc,sky,.12+.5*fz); float mu=ap?step(.46,abs(fract(f.x*2.+.02)-.5)):step(.48,f.x)*step(f.x,.52); gc=mix(gc,vC.rgb*.75,aa*mu*(gl?.4:.8)); if(ap) gc=mix(gc,vC.rgb*.85,aa*bx(f,vec2(0.,.52),vec2(1.,.55))*.8);
+       c=mix(c,gc/1.05,k*(gl?.8:.93)); float ln=mix(.35,step(lo6?.68:.55,r),aa); e+=mix(vec3(1.,.72,.38),vec3(.85,.9,1.),step(.86,r))*ln*k*uNight*(lo6?.7:.8)*(.7+.3*h2(i.yx+id)); glos=k; }
+      if(lo6&&!shop&&r1>.6&&vC.r>vC.b+.18){ vec2 b=vec2(q0.x*4.2+.5*mod(floor(q0.y*11.),2.),q0.y*11.); c*=1.-.16*(1.-glos)*(1.-smoothstep(10.,38.,dist))*step(.88,max(fract(b.x),fract(b.y))); }
+      c*=mix(1.,.80+.3*dirt,1.-glos); if(!shop) c*=mix(.74,1.,smoothstep(0.,lo6?4.:14.,q0.y)); c*=1.-.18*step(top,.35)*step(ty,6.5); }
+     else if(ty>9.5&&ty<10.5) c*=.78+.36*texture2D(uNz,vW.xz/13.).r;
      vec3 o=lit(c,n); if(ty>.5&&ty<5.5) e+=vec3(.1,.13,.25)*uNight*.8;
      if(ty>3.5&&ty<4.5) e+=vec3(.3,.5,1.)*uNight;
      if(ty>14.5){ vec2 q=floor(vA.xy/2.); float t=floor(uTime*1.5); vec3 l=.5+.5*cos(6.28*(vec3(0.,.33,.67)+dot(q,vec2(.013,.021))+t*.03+h2(q)*.12)); e+=l*(.12+uNight*.9); }
      o+=c*uNight*vec3(.2,.14,.08)*(1.-smoothstep(0.,9.,vW.y))*step(ty,7.);
      gl_FragColor=vec4(fogit(o*(1.-uNight*.25*step(ty,5.5))+e,vW),1.); }`, { side: THREE.DoubleSide });
+  { const nw = new Uint8Array(tot); for (let i = 0; i < v; i++) nw[i] = Math.max(0, N[i * 4 + 3]) * 2; at.nw = new THREE.BufferAttribute(nw, 1, true); }
   I.forEach((ix, k) => { const g = new THREE.BufferGeometry(); for (const q in at) g.setAttribute(q, at[q]); g.setIndex(new THREE.BufferAttribute(new Uint32Array(ix), 1)); const cs = addChunks(scene, g, m, k ? 350 : 700, k ? 750 : 0); W.chunks.push(...cs); cs.forEach((c) => addShadow(scene, W, c, k ? 300 : 450)); });
 }
 
@@ -234,6 +254,7 @@ function buildBridge(D, roads, scene, st, W) {
 function buildSignals(roads, scene, st, W) {
   const o = {}, heads = [], PO = '#8b9197', BK = '#15181b', signs = [], L = [], A = [], walk = [];
   const clear = (x, z) => { let on = false; roads.each(x, z, (g, s, lat, h, dx, dz, ov) => { if (h < 1 && ov < .5 && Math.abs(lat) < g.w / 2 + 1.5 * roads.bayAt(g, s) + .5) on = true; }); return !on; };
+  W.clear = clear;
   /** 등 하나: 가운데(x,y,z), 오른쪽(rx,rz), 보는 쪽 */
   const head = (a, x, y, z, dx, dz, vert, rs) => {
     const rx = -dz, rz = dx, ry = Math.atan2(-dx, -dz), four = a.four && !rs, n = four ? 4 : 3, ks = rs ? ['r', 'y', 'R'] : four ? ['r', 'y', 'l', 'g'] : ['r', 'y', 'g'], P = vert ? .36 : .46, R = vert ? .13 : .17, W2 = n * P + .1, ids = {};
@@ -258,7 +279,7 @@ function buildSignals(roads, scene, st, W) {
   }
   const col = (g) => { g.setAttribute('color', new THREE.Float32BufferAttribute(new Array(g.attributes.position.count * 3).fill(1), 3)); return g; }, m = new THREE.Matrix4(), c = new THREE.Color(), v = new THREE.Vector3();
   const inst = (g, T) => { const im = new THREE.InstancedMesh(col(g), glowMat(), Math.max(1, T.length)); im.frustumCulled = false; T.forEach(([x, y, z, ry, R, flip], i) => { m.makeRotationY(ry); if (flip) m.multiply(new THREE.Matrix4().makeRotationZ(Math.PI)); m.scale(v.set(R, R, R)).setPosition(x, y, z); im.setMatrixAt(i, m); im.setColorAt(i, c.set('#1a1a1a')); }); scene.add(im); return im; };
-  const arrow = new THREE.ShapeGeometry(new THREE.Shape([[-1, 0], [-.15, .8], [-.15, .32], [.95, .32], [.95, -.32], [-.15, -.32], [-.15, -.8]].map(([x, y]) => new THREE.Vector2(x, y)))), li = inst(new THREE.CircleGeometry(1, 12), L), ai = inst(arrow, A);
+  const arrow = new THREE.ShapeGeometry(new THREE.Shape([[-1, 0], [-.15, .8], [-.15, .32], [.95, .32], [.95, -.32], [-.15, -.32], [-.15, -.8]].map(([x, y]) => new THREE.Vector2(x, y)))), li = inst(new THREE.CircleGeometry(1, 8), L), ai = inst(arrow, A);
   { const cv = document.createElement('canvas'); cv.width = cv.height = 128; const g = cv.getContext('2d'); g.fillStyle = '#1c58b8'; g.fillRect(0, 0, 128, 128); g.strokeStyle = '#fff'; g.lineWidth = 5; g.strokeRect(6, 6, 116, 116); g.lineWidth = 11; g.beginPath(); g.moveTo(86, 74); g.lineTo(86, 40); g.lineTo(48, 40); g.stroke(); g.fillStyle = '#fff'; g.beginPath(); g.moveTo(26, 40); g.lineTo(52, 20); g.lineTo(52, 60); g.fill(); g.font = 'bold 34px PlexKR, sans-serif'; g.textAlign = 'center'; g.fillText('비보호', 64, 110); const tx = new THREE.CanvasTexture(cv), im = new THREE.InstancedMesh(new THREE.PlaneGeometry(.7, .7), new THREE.MeshBasicMaterial({ map: tx }), Math.max(1, signs.length)); const SG = signs.filter((q) => !q[4]); im.count = SG.length; SG.forEach(([x, y, z, ry], i) => im.setMatrixAt(i, m.makeRotationY(ry).setPosition(x, y, z))); im.frustumCulled = false; scene.add(im);
     const RS = signs.filter((q) => q[4]), c2 = document.createElement('canvas'); c2.width = 256; c2.height = 96; const h = c2.getContext('2d'); h.fillStyle = '#fff'; h.fillRect(0, 0, 256, 96); h.strokeStyle = '#111'; h.lineWidth = 5; h.strokeRect(5, 5, 246, 86); h.fillStyle = '#111'; h.font = 'bold 42px PlexKR, sans-serif'; h.textAlign = 'center'; h.fillText('우회전 신호', 128, 63); const i2 = new THREE.InstancedMesh(new THREE.PlaneGeometry(1, .37), new THREE.MeshBasicMaterial({ map: new THREE.CanvasTexture(c2) }), Math.max(1, RS.length)); i2.count = RS.length; RS.forEach(([x, y, z, ry], i) => i2.setMatrixAt(i, m.makeRotationY(ry).setPosition(x, y, z))); i2.frustumCulled = false; scene.add(i2); }
   const ON = { r: '#ff3020', y: '#ffb31c', g: '#1fff8a', l: '#1fff8a' }, OFF = { r: '#34100e', y: '#33260d', g: '#0c2a1c', l: '#0c2a1c' }, q = {}; let fr = 0; W.heads = heads;
@@ -274,7 +295,8 @@ function buildSignals(roads, scene, st, W) {
 /* 가로수·가로등: 카메라 근처만 인스턴스로 */
 function buildProps(D, scene, W) {
   const cyl = (r0, r1, h, n) => new THREE.CylinderGeometry(r0, r1, h, n), M4 = (x, y, z) => new THREE.Matrix4().makeTranslation(x, y, z);
-  const t0 = new Boxes().add(cyl(.12, .17, 2.6, 5), M4(0, 1.3, 0), '#6b543f').add(new THREE.IcosahedronGeometry(1.75, 0), M4(0, 3.9, 0), '#5f8f4c').add(new THREE.IcosahedronGeometry(1.1, 0), M4(.5, 5, .3), '#6d9d55').geo();
+  const leaf = (r, d) => { const g = new THREE.IcosahedronGeometry(r, d), p = g.attributes.position; for (let i = 0; i < p.count; i++) { const x = p.getX(i), y = p.getY(i), z = p.getZ(i), k = 1 + .16 * Math.sin(x * 4.1 + y * 2.3) * Math.cos(z * 3.7 - y * 3.1); p.setXYZ(i, x * k, y * k * .9, z * k); } g.computeVertexNormals(); return g; };
+  const t0 = new Boxes().add(cyl(.12, .17, 2.6, 5), M4(0, 1.3, 0), '#6b543f').add(leaf(1.75, 1), M4(0, 3.9, 0), '#527f40').add(leaf(1.15, 1), M4(.55, 5, .3), '#648f4b').add(leaf(1, 0), M4(-.8, 4.7, -.5), '#5a8845').geo();
   const palm = new Boxes().add(cyl(.13, .2, 6.4, 5), M4(0, 3.2, 0), '#8a7356'); for (let i = 0; i < 7; i++) palm.add(new THREE.ConeGeometry(.42, 2.6, 3), new THREE.Matrix4().makeRotationY(i * .9).multiply(new THREE.Matrix4().makeTranslation(1.15, 6.15, 0)).multiply(new THREE.Matrix4().makeRotationZ(-1.95)), '#4f8a45');
   const pine = new Boxes().add(cyl(.15, .2, 2, 5), M4(0, 1, 0), '#5d4736').add(new THREE.ConeGeometry(2.1, 4.4, 6), M4(0, 4, 0), '#3f6d3f').add(new THREE.ConeGeometry(1.5, 3, 6), M4(0, 6.2, 0), '#4a7a45');
   const lamp = new Boxes().box(0, 3.7, 0, .14, 7.4, .14, '#7f868d').box(0, 7.4, -1, .1, .1, 2.1, '#7f868d').geo(), head = new Boxes().box(0, 7.32, -1.8, .3, .1, .75, '#ffffff').geo();

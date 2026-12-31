@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { Boxes, objMat, glowMat, U } from './world.js';
+import { Boxes, objMat, glowMat, mat, OBJ_V, U } from './world.js';
 
 import { Car } from './phys.js';
 export { Car };
@@ -36,6 +36,14 @@ export function wheel(b, x, y, z, n = 16) {
   const T = (dx = 0) => new THREE.Matrix4().makeTranslation(x + dx, y, z); b.add(new THREE.CylinderGeometry(.32, .32, .21, n).rotateZ(Math.PI / 2), T(), '#17181b'); b.add(new THREE.CylinderGeometry(.21, .21, .216, n).rotateZ(Math.PI / 2), T(), '#7d848b');
   for (let i = 0; i < 5; i++) b.add(new THREE.BoxGeometry(.222, .19, .055), T().multiply(new THREE.Matrix4().makeRotationX(i * Math.PI * .4)).multiply(new THREE.Matrix4().makeTranslation(0, .1, 0)), '#c9ced3'); return b;
 }
+/** 하늘이 비치는 차체 */
+export const carMat = (o = {}) => mat(OBJ_V, `varying vec3 vC,vN,vW; void main(){ vec3 n=normalize(vN),v=normalize(cameraPosition-vW); if(dot(n,v)<0.) n=-n; vec3 c=lit(vC,n)+vC*beam(vW)*uNight*.8; vec3 r=reflect(-v,n); float f=pow(1.-max(dot(n,v),0.),3.); vec3 sk=r.y>0.?mix(uHor,uTop,min(r.y*1.6,1.)):mix(uHor*.5,vec3(.16)*uAmb,min(-r.y*5.,1.)); c=mix(c,sk,.07+.42*f); c+=uSun*uDif*pow(max(dot(r,uSunD),0.),60.)*.8; gl_FragColor=vec4(fogit(c,vW),1.); }`, o);
+/** 멀리 있는 차: 창과 바퀴까지 한 덩어리로 그리는 아주 가벼운 모양 */
+export function simpleCar() {
+  const b = new Boxes(), pr = (pts, w, col) => { const g = [], n = pts.length, P = (s, i) => new THREE.Vector3(s * (typeof w === 'function' ? w(pts[i][1]) : w), pts[i][1], pts[i][0]); for (let i = 0; i < n; i++) { const j = (i + 1) % n; g.push(P(-1, i), P(-1, j), P(1, i), P(-1, j), P(1, j), P(1, i)); } for (let i = 1; i < n - 1; i++) g.push(P(-1, 0), P(-1, i + 1), P(-1, i), P(1, 0), P(1, i), P(1, i + 1)); const q = new THREE.BufferGeometry().setFromPoints(g); q.computeVertexNormals(); b.add(q, new THREE.Matrix4(), col); };
+  pr([[-2.26, .3], [2.26, .3], [2.27, .92], [1.6, 1], [-1, .97], [-2.2, .74]], .9, '#ffffff'); pr([[-1.08, .96], [1.72, .98], [1.16, 1.3], [.8, 1.42], [-.3, 1.42], [-.62, 1.26]], (y) => .87 - Math.max(0, y - .93) * .46, '#18222d'); pr([[-.4, 1.4], [.86, 1.4], [.72, 1.475], [-.2, 1.475]], .68, '#ffffff');
+  for (const z of [-1.38, 1.32]) b.box(0, .32, z, 1.78, .62, .62, '#17181b'); b.box(0, .82, 2.24, 1.6, .1, .1, '#a01c14').box(0, .68, -2.23, 1.5, .1, .1, '#e9e6d8'); return b.geo();
+}
 export function carLights() {
   const head = new Boxes(), tail = new Boxes(); for (const s of [-1, 1]) { head.box(s * .62, .69, -2.21, .34, .1, .12, '#fff6dc'); tail.box(s * .6, .82, 2.25, .44, .1, .1, '#ff2a1c'); }
   return { head: head.geo(), tail: tail.geo() };
@@ -44,11 +52,11 @@ export function carLights() {
 export class CarModel {
   constructor(scene, color) {
     const g = this.group = new THREE.Group(), { body, glass } = carBody('#ffffff', false), L = carLights();
-    this.paint = objMat({ side: THREE.DoubleSide }); this.body = new THREE.InstancedMesh(body, this.paint, 1); this.body.setMatrixAt(0, new THREE.Matrix4()); this.setColor(color);
+    this.paint = carMat({ side: THREE.DoubleSide }); this.body = new THREE.InstancedMesh(body, this.paint, 1); this.body.setMatrixAt(0, new THREE.Matrix4()); this.setColor(color);
     this.head = new THREE.Mesh(L.head, glowMat()); this.tail = new THREE.InstancedMesh(L.tail, glowMat(), 1); this.tail.setMatrixAt(0, new THREE.Matrix4()); this.tail.setColorAt(0, new THREE.Color('#555'));
     const bl = (s) => { const b = new Boxes(); b.box(s * .86, .7, -2.14, .12, .13, .16, '#ffa21f').box(s * .88, .8, 2.2, .08, .13, .1, '#ffa21f').box(s * 1.05, 1.0, -.82, .06, .05, .06, '#ffa21f'); const m = new THREE.Mesh(b.geo(), glowMat()); m.visible = false; return m; };
     this.bl = [bl(-1), bl(1)]; const wm = objMat(); this.wheels = [[-.79, -1.38], [.79, -1.38], [-.79, 1.32], [.79, 1.32]].map(([x, z]) => { const h = new THREE.Group(), w = new THREE.Mesh(wheel(new Boxes(), 0, 0, 0).geo(), wm); h.position.set(x, .32, z); h.add(w); g.add(h); return [h, w]; });
-    g.add(this.body, new THREE.Mesh(glass, objMat({ side: THREE.DoubleSide })), this.head, this.tail, ...this.bl); g.traverse((o) => { o.frustumCulled = false; });
+    g.add(this.body, new THREE.Mesh(glass, carMat({ side: THREE.DoubleSide })), this.head, this.tail, ...this.bl); g.traverse((o) => { o.frustumCulled = false; });
     const sh = this.shadow = new THREE.Mesh(new THREE.PlaneGeometry(2.6, 5.2).rotateX(-Math.PI / 2).translate(0, .04, 0), SHADOW); g.add(sh); g.rotation.order = 'YXZ'; scene.add(g);
   }
   setColor(c) { this.body.setColorAt(0, new THREE.Color(c)); this.body.instanceColor.needsUpdate = true; }
