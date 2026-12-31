@@ -174,7 +174,7 @@ function tick(now) {
   }
   uiT += dt; if (mode === 'drive' && uiT > .05) { uiT = 0; ui(); }
   // 성능에 맞춰 해상도 자동 조절
-  pf.n++; pf.t += raw; if (pf.t > 1) { pf.fps = pf.n / pf.t; pf.n = pf.t = 0; if (S.fps) $('#fps').textContent = `${Math.round(pf.fps)} fps · 해상도 ${Math.round(r.getPixelRatio() * 100)}% · 그리기 ${r.info.render.calls}`; if (S.quality === 'auto' && W && !document.hidden) { if (pf.fps < 47) { pf.good = 0; if (++pf.slow >= 2) { pf.slow = 0; if (scale > .5) { S.scale = scale = Math.max(.5, scale - .1); resize(); save(); } else pf.half = true; } } else { pf.slow = 0; if (pf.fps > 57 && ++pf.good > 12 && scale < 1) { pf.good = 0; S.scale = scale = Math.min(1, scale + .05); resize(); save(); } } } }
+  if (raw > .3 || time < 3) { pf.n = pf.t = 0; } pf.n++; pf.t += raw; if (pf.t > 1) { pf.fps = pf.n / pf.t; pf.n = pf.t = 0; if (S.fps) $('#fps').textContent = `${Math.round(pf.fps)} fps · 해상도 ${Math.round(r.getPixelRatio() * 100)}% · 그리기 ${r.info.render.calls}`; if (S.quality === 'auto' && W && !document.hidden) { if (pf.fps < 47) { pf.good = 0; if (++pf.slow >= 2) { pf.slow = 0; if (scale > .5) { S.scale = scale = Math.max(.5, scale - .1); resize(); save(); } else pf.half = true; } } else { pf.slow = 0; if (pf.fps > 57 && ++pf.good > 12 && scale < 1) { pf.good = 0; S.scale = scale = Math.min(1, scale + .05); resize(); save(); } } } }
 }
 let ln = '', rt = 0;
 function ui() {
