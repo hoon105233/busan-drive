@@ -330,7 +330,44 @@ for i,n in enumerate(jn):
 cl=C.defaultdict(set)
 for n in jn: cl[fd(n)].add(n)
 osm=[Point(P(i['geometry']['coordinates'])) for i in INF if i['properties']['class']=='traffic_signals']; ot=STRtree(osm)
-sigs=[];SL=[];XW=[];NC={}
+sigs=[];SL=[];XW=[];NC={};WZ=[];SR=[]
+# 우회전 전용 길(교통섬 옆길)이 정지선 앞에서 갈라져 오른쪽 길로 이어지는가
+wr_=lambda t:(t+math.pi)%(2*math.pi)-math.pi
+def dir_at(e,at_b,off=0,ln=6): # 끝점에서 길 안쪽으로 향하는 각도
+    p=LineString(e['pts'][::-1] if at_b else e['pts']);a=p.interpolate(min(off,p.length*.5));b=p.interpolate(min(off+ln,p.length));return math.atan2(b.y-a.y,b.x-a.x)
+def road_walk(j,nb,lim,inward): # 교차로에서 멀어지며 같은 길을 따라간다
+    cur=edges[j];d=0;R=[]
+    while d<lim:
+        d+=cur['L'].length;m=cur['b'] if nb else cur['a'];R.append((m,d));h=dir_at(cur,nb,0,8);best=None
+        for q in A[m]:
+            f=edges[q]
+            if f is cur or f['link'] or f['dir'] and (f['b']==m)!=inward: continue
+            c=math.cos(wr_(dir_at(f,f['b']==m,0,8)-h-math.pi))
+            if c>.75 and (best is None or c>best[0]): best=(c,f,f['a']==m)
+        if not best: break
+        cur,nb=best[1],best[2]
+    return R
+def slip(j,at_b,off,legs):
+    e=edges[j];h0=wr_(dir_at(e,at_b,off if off<e['L'].length*.6 else 0,15)+math.pi);base=dir_at(e,at_b,0,25);ex=[]
+    for l in legs:
+        if (l[0],l[1])==(j,at_b) or l[3]['dir'] and l[1] or l[3]['link']: continue
+        if .7<=wr_(l[2]-base-math.pi)<2.6: ex.append((l,{m for m,_ in road_walk(l[0],not l[1],150,False)}))
+    if not ex or e['link']: return None
+    hit=set()
+    for m,d in road_walk(j,not at_b,150,True):
+        for q in A[m]:
+            f=edges[q]
+            if d>150 or not(f['link'] and f['dir'] and f['a']==m): continue
+            if not -.3<wr_(dir_at(f,False)-h0)<1.6: continue
+            L_=f['L'].length;n=f['b'];g=f;seen={m}
+            while L_<200:
+                k=[i for i,x in enumerate(ex) if n in x[1]]
+                if k: hit|=set(k);break
+                if n in seen: break
+                seen.add(n);h=dir_at(g,True);o=[y for y in(edges[i] for i in A[n]) if y['dir'] and y['a']==n and y['link']]
+                if not o: break
+                g=max(o,key=lambda y:math.cos(wr_(dir_at(y,False)-h-math.pi)));L_+=g['L'].length;n=g['b']
+    return [x[0] for x in ex] if len(hit)==len(ex) else None
 for e in edges: e['sig']=None
 for ns in cl.values():
     legs=[]
@@ -370,6 +407,12 @@ for ns in cl.values():
                 if m[0]==j and m[1]==at_b: continue
                 if m[3]['dir'] and m[1]: continue
                 t_=rel(m); mv|=2 if abs(t_)<.7 else 4 if .7<=t_<2.6 else 1 if -2.6<t_<=-.7 else 0
+            if mv&4 and mv!=4:
+                sl_=slip(j,at_b,off,legs)
+                if sl_: # 이미 옆길로 우회전했으므로 교차로 안에서는 우회전하지 않는다
+                    mv&=~4;SR.append((sid,j,e['name']))
+                    for m in sl_:
+                        t_=wr_(m[2]-ang);WZ.append(Polygon([(cx,cz)]+[(cx+75*math.cos(ang+t_*k/4),cz+75*math.sin(ang+t_*k/4)) for k in range(5)]))
             mv=mv or 2
             n_=e['n'];bay=0;LL_=e['L'].length
             if mv&1 and mv&6 and not e['dir'] and not e['link'] and e['cls'] in MAIN and LL_-off>62 and e['hi']<.05: bay=1
@@ -393,7 +436,7 @@ for ns in cl.values():
     for n in ns: NC[n]=len(sigs)
     SL.append([(l[0],l[1],l[2]) for l in legs]);sigs.append((cx,cz,ap))
 used=sum(any(math.dist((s[0],s[1]),o.coords[0])<50 for s in sigs) for o in osm if DOM.contains(o))
-log('signals',len(sigs),'osm covered',used,'of',sum(DOM.contains(o) for o in osm))
+log('slip lanes',len(SR),SR);log('signals',len(sigs),'osm covered',used,'of',sum(DOM.contains(o) for o in osm))
 # 좌회전 대기 차로: 정지선 앞에서 길이 양쪽으로 1.5 m씩 넓어지고 중앙선이 옆으로 비켜난다
 BH=1.5
 for e in edges:
@@ -463,7 +506,7 @@ for e in edges:
         elif e['cls']!='trunk': sw.append(ln.buffer(e['w']/2+(3.2 if e['cls'] in MAIN else .9),cap_style='flat',join_style='mitre',mitre_limit=1.6))
 road=unary_union(gr).buffer(.6,quad_segs=1).buffer(-.6,quad_segs=1)
 # 교차로 모퉁이를 둥글게 깎는다
-ft=[];rt_=STRtree(list(getattr(road,'geoms',[road])))
+WZ=unary_union(WZ);ft=[];rt_=STRtree(list(getattr(road,'geoms',[road])))
 RP=list(getattr(road,'geoms',[road]))
 for n in A:
     I_=[edges[j] for j in A[n]]
@@ -472,7 +515,9 @@ for n in A:
     if any(e['cls']=='trunk' for e in I_): r_=2.5
     c=Point(npos[n]);R_=max(e['w'] for e in I_)*.75+r_*1.6;d_=c.buffer(R_+r_*2)
     loc=unary_union([RP[k].intersection(d_) for k in rt_.query(d_)])
-    ft.append(loc.buffer(r_,quad_segs=5).buffer(-r_,quad_segs=5).intersection(c.buffer(R_)))
+    f7=loc.buffer(r_,quad_segs=5).buffer(-r_,quad_segs=5).intersection(c.buffer(R_))
+    if WZ.intersects(f7): f7=f7.difference(WZ).union(loc.buffer(1.2,quad_segs=4).buffer(-1.2,quad_segs=4).intersection(c.buffer(R_)))
+    ft.append(f7)
 road=unary_union([road]+[f.simplify(.08) for f in ft])
 one=[e['L'].buffer(e['w']/2,cap_style='flat') for e in edges if e['dir'] and e['cls'] in('secondary','tertiary') and not e['link'] and e['hi']<=.06]
 def noholes(g,a):

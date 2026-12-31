@@ -71,11 +71,13 @@ export class Traffic {
     for (const [h, d] of this.r.out[nd]) { if (h === e) continue; this.r.at(h, d > 0 ? 0 : h.len, o); if (Math.hypot(o.x - ex, o.z - ez) > 30) continue; const hx = o.dx * d, hz = o.dz * d, cs = hx * dx + hz * dz; if (cs < -.55) continue; const sc = cs * 1.4 + (h.cls < 3 ? 2 : h.cls * -.6) + (h.name === e.name ? .7 : 0) + Math.random() * 1.7 - (big && h.cls > 2 ? 6 : 0); if (sc > bs) { bs = sc; best = [h, d, cs, dx * hz - dz * hx]; } }
     if (!best) { g.nx = null; g.want = g.lane; return; } const [h, d, cs, sn] = best, m = cs > .75 ? 2 : sn > 0 ? 4 : 1, c1 = Math.min(e.len * .42, m === 2 ? 5 : m === 4 ? h.w / 2 + 3 : h.w / 2 + 1.5), c2 = Math.min(h.len * .42, m === 2 ? 5 : m === 4 ? e.w / 2 + 3 : e.w / 2 + 4);
     g.m = m; g.s1 = Math.min(e.len, Math.max(g.s0 + .5, e.len - c1)); g.nx = { e: h, dir: d, s0: c2 }; g.want = m === 1 ? 0 : m === 4 ? e.lanes - 1 : Math.min(g.lane, e.lanes - 1);
-    let my = 9, mx = -1; for (const [q] of this.r.out[nd]) { if (q !== e && q !== h) mx = Math.max(mx, 9 - q.cls); my = Math.min(my, q.cls); } g.yield = m !== 2 && h.cls <= e.cls && e.cls > 0 || e.cls > my; if (e.hi > 1) g.yield = false; // 큰길로 들어갈 때는 양보
+    // 우회전 전용 길: 맨 오른쪽 차로에서 빠지고, 나갈 때도 맨 오른쪽 차로로 들어간다
+    if (h.link && !e.link && sn > .05) g.want = e.lanes - 1; g.join = !!e.link && !h.link && sn < -.05;
+    let my = 9, mx = -1; for (const [q] of this.r.out[nd]) { if (q !== e && q !== h) mx = Math.max(mx, 9 - q.cls); my = Math.min(my, q.cls); } g.yield = m !== 2 && h.cls <= e.cls && e.cls > 0 || e.cls > my; if (g.join && !e.sig.length) g.yield = true; if (e.hi > 1) g.yield = false; // 큰길로 들어갈 때는 양보
   }
   extend(c) {
     while (c.q.length < 5) {
-      const g = c.q[c.q.length - 1]; if (!g.nx) return; const n = g.nx, k = Math.max(0, g.want), h = { e: n.e, dir: n.dir, s0: n.s0, lane: g.m === 1 ? Math.min(Math.max(0, g.want + (g.a?.bay || 0)), n.e.lanes - 1) : g.m === 4 ? n.e.lanes - 1 : Math.min(k, n.e.lanes - 1) }; this.choose(h, c.t === 4);
+      const g = c.q[c.q.length - 1]; if (!g.nx) return; const n = g.nx, k = Math.max(0, g.want), h = { e: n.e, dir: n.dir, s0: n.s0, lane: g.m === 1 ? Math.min(Math.max(0, g.want + (g.a?.bay || 0)), n.e.lanes - 1) : g.m === 4 || g.join ? n.e.lanes - 1 : Math.min(k, n.e.lanes - 1) }; this.choose(h, c.t === 4);
       const t = { ...g, lane: g.want }; c.q.push(this.curve(t, h), h);
     }
   }

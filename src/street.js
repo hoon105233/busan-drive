@@ -76,7 +76,7 @@ export function buildStreet(D, roads, scene, W, clear) {
     const e = a.e; if (e.hi > .06) continue; const S = (d) => a.dir > 0 ? e.len - d : d;
     if (!e.dir && !a.bay && hash(g.id * 7 + a.ph) < .6) for (let d = a.off + 2; d < Math.min(a.off + 24, e.len - 12); d += 2) { if (roads.bayAt(e, S(d)) > .01) continue; roads.at(e, S(d), o); posts.push({ x: o.x, z: o.z }); }
     // 갈림길 안내 표지: 실제 길 이름
-    const nm = (k) => a.rt[k]?.e.name || '', L = nm(1), M = nm(2), R = nm(4), d = Math.min(a.off + 75, e.len - 14); if (e.cls > 2 || d < a.off + 38 || !(L || R)) continue;
+    const nm = (k) => a.rt[k]?.e.name || '', L = nm(1), M = nm(2), R = nm(4) || g.xw.find((x) => x.e !== a.e && !(x.b && x.e.dir) && !x.e.link && roads.turn(a, x.ang) === 4)?.e.name || '', d = Math.min(a.off + 75, e.len - 14); if (e.cls > 2 || d < a.off + 38 || !(L || R)) continue;
     roads.at(e, S(d), o); const dx = o.dx * a.dir, dz = o.dz * a.dir, w = e.w / 2 + 1.5 * roads.bayAt(e, S(d)) + .9; let x = o.x - dz * w, z = o.z + dx * w; if (!clear(x, z)) continue; gantry.push({ x, z, dx, dz, L, M: M || '', R, w, in: Math.min(w - .6, w - roads.laneOff(e, 0, S(d))) });
   }
   for (const e of roads.edges) {
