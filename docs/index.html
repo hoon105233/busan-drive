@@ -7,7 +7,7 @@
 <meta name="description" content="해운대와 광안리 실제 도로를 달리는 가벼운 3D 운전 게임">
 <meta name="theme-color" content="#0a0f2a">
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%230a0f2a'/%3E%3Cpath d='M6 22a10 10 0 1 1 20 0' fill='none' stroke='%23dfe6ff' stroke-width='2.5'/%3E%3Cpath d='M16 22 23 13' stroke='%23ff7a1a' stroke-width='3' stroke-linecap='round'/%3E%3C/svg%3E">
-<link rel="stylesheet" href="style.css?v=f59dff01">
+<link rel="stylesheet" href="style.css?v=800a7669">
 </head>
 <body>
 <canvas id="view" tabindex="0" aria-label="운전 화면"></canvas>
@@ -47,12 +47,10 @@
   <section class="set">
     <h2>주행 설정</h2>
     <div id="opts"></div>
-    <details><summary>키보드 조작</summary>
-      <dl><dt>F</dt><dd>시동</dd><dt>1 2 3 4</dt><dd>기어 P R N D</dd><dt>↑ ↓ ← →</dt><dd>액셀, 브레이크, 핸들 (WASD도 돼요)</dd><dt>Space</dt><dd>사이드 브레이크</dd><dt>Q E</dt><dd>방향지시등</dd><dt>L H</dt><dd>전조등, 경적</dd><dt>C</dt><dd>시점 바꾸기</dd><dt>Z X</dt><dd>왼쪽, 오른쪽 보기 (마우스 드래그도 돼요)</dd><dt>G</dt><dd>사이드미러 고르기, 그다음 I J K L로 각도 조절</dd><dt>R</dt><dd>도로로 돌아가기</dd><dt>B V</dt><dd>안전띠, 와이퍼 (시험·주차)</dd><dt>U T</dt><dd>상향등, 비상등 (시험·주차)</dd><dt>Y</dt><dd>위에서 보기 (시험·주차)</dd><dt>Esc</dt><dd>메뉴</dd></dl>
-    </details>
+<details id="kd"><summary>키보드 조작과 키 바꾸기</summary><div id="keys"></div></details>
     <p class="cred">도로·건물 데이터 © OpenStreetMap contributors, Overture Maps Foundation. 지형 Terrain Tiles (AWS Open Data, SRTM 등). 차 이름과 모양은 가상이에요. 시험 채점은 도로교통법 시행규칙 별표 23·24를 따랐지만 실제 시험장과 다를 수 있어요.</p>
   </section>
 </main>
-<script type="module" src="game.js?v=cf58c853"></script>
+<script type="module" src="game.js?v=276d46c7"></script>
 </body>
 </html>
