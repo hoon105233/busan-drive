@@ -380,8 +380,11 @@ for ns in cl.values():
                 if mv&1: ln_[0]=1 if bay or nl>=3 else 3
                 if mv&4: ln_[-1]=4 if nl>=3 and e['cls']=='secondary' and RSIG else ln_[-1]|4
             elif mv==5:
-                for q in range(nl): ln_[q]=1 if q<(nl+1)//2 else 4
+                # 좌회전 차로 수는 들어갈 길의 차로 수를 넘지 않는다
+                lt_=max([m[3]['n'] for m in legs if not(m[0]==j and m[1]==at_b) and not(m[3]['dir'] and m[1]) and -2.6<rel(m)<=-.7] or [1])
+                for q in range(nl): ln_[q]=1 if q<min((nl+1)//2,lt_) else 4
             else: ln_=[mv]*nl
+            if mv==1: ln_=[1]*nl
             ap.append((j,at_b,int(a),off,mv,sum(m<<(3*q) for q,m in enumerate(ln_)),bay))
             if bay: e.setdefault('bay',[]).append([at_b,off])
             e.setdefault('lm',[]).append((at_b,off,ln_,bay))
@@ -764,7 +767,7 @@ def gpath(p0,d0,p1,d1):
     for t in np.linspace(0,1,17): c_=((1-t)**3,3*t*(1-t)**2,3*t*t*(1-t),t**3);T.append(tuple(c_[0]*q0[i]+c_[1]*(q0[i]+d0[i]*k)+c_[2]*(q1[i]-d1[i]*k)+c_[3]*q1[i] for i in(0,1)))
     if ok and B_-c>.5: T.append(p1)
     return T
-ng=nc_=0;GD=C.defaultdict(list)
+ng=nc_=nk_=0;GD=C.defaultdict(list)
 for sid,(cx,cz,ap) in enumerate(sigs):
     for j,at_b,ph,off,mv,lm_,bay in ap:
         e=edges[j]
@@ -778,9 +781,16 @@ for sid,(cx,cz,ap) in enumerate(sigs):
             if not -2.6<t<=-.7: continue
             fo=next((o2 for b2,o2 in f.get('xw',[]) if b2==kb),8);fo=min(fo,f['L'].length*.8);q_=f['L'].length-fo if kb else fo;c=f['L'].interpolate(q_).coords[0];c2=f['L'].interpolate(q_+(-2 if kb else 2)).coords[0];l=math.dist(c,c2)
             ux,uz=(c2[0]-c[0])/l,(c2[1]-c[1])/l;o2=-f['w']/2+.4+f['lw']/2 if f['dir'] else .2+f['lw']/2+BH*bayv(f,q_);sc=abs(t+math.pi/2)
-            if best is None or sc<best[0]: best=(sc,(c[0]-uz*o2,c[1]+ux*o2),(ux,uz))
+            if best is None or sc<best[0]: best=(sc,c,(ux,uz),f,q_)
         if not best: continue
-        _,p1,u=best;GD[sid].append((LineString(gpath(p0,(dx,dz),p1,u)),ph));ng+=1
+        _,c,u,f,q_=best;m_=[(lm_>>(3*q))&7 for q in range(e['n']+bay)];nl_=0
+        while nl_<len(m_) and m_[nl_]&1: nl_+=1
+        nl_=max(1,min(nl_,f['n']));v0=BH*bayv(e,d_)
+        # 좌회전 차로의 왼쪽 끝부터 오른쪽 끝까지, 차로 경계마다 들어갈 차로의 경계로 이어 준다
+        def ein(k): return ([-1.3,.2+BH]+[.2+BH+q*e['lw'] for q in range(1,9)])[k] if bay else(-e['w']/2+.4+k*e['lw'] if e['dir'] else .2+v0+k*e['lw'])
+        eo=lambda k:-f['w']/2+.4+k*f['lw'] if f['dir'] else .2+BH*bayv(f,q_)+k*f['lw']
+        pt=lambda o1,o2:LineString(gpath((a[0]-dz*o1,a[1]+dx*o1),(dx,dz),(c[0]-u[1]*o2,c[1]+u[0]*o2),u))
+        mid=pt((ein(0)+ein(1))/2,(eo(0)+eo(1))/2);GD[sid].append((mid,ph,[pt(ein(k),eo(k)) for k in range(nl_+1)],e['n']+bay,(e,at_b,off,(ein(0)+ein(1))/2)));ng+=1
 for sid,gs in GD.items():
     Z=[]
     for j,at_b,an in SL[sid]:
@@ -788,16 +798,22 @@ for sid,gs in GD.items():
         for b2,o2 in e.get('xw',[]):
             if b2!=at_b: continue
             a_,b_=(e['L'].length-o2-.3,e['L'].length-max(.5,o2-6.7)) if at_b else (max(.5,o2-6.7),o2+.3);Z.append(shapely.ops.substring(e['L'],max(0,a_),b_).buffer(e['w']/2+BH,cap_style='flat'))
-    Z=unary_union(Z);col=[]
+    Z=unary_union(Z);col=[];cp=None
     big=any(edges[l[0]]['cls']=='secondary' for l in SL[sid])
-    for g,ph in sorted(gs,key=lambda t:-t[0].length):
+    for g,ph,ed,nl_,(e,at_b,off,mo) in sorted(gs,key=lambda t:-t[0].length):
         parts=[q for q in shapely.get_parts(g.difference(Z)) if q.length>3]
-        if len(parts)!=1: continue # 다른 횡단보도를 가로지르면 길이 헷갈리므로 그리지 않는다
-        # 색깔 유도선은 넓은 교차로에서 서로 겹치지 않는 두 방향까지만
-        if big and sum(q.length for q in parts)>20 and len(col)<2 and not any(g.crosses(h) for h in col):
-            col.append(g);nc_+=1
-            for q in parts: strip(list(q.coords),0,.5,20+len(col)%2,0,0,None)
-        for q in parts: strip(list(q.coords),1.5,.15,8,.3,.3,None,(),4)
+        if len(parts)>1: nk_+=1;continue # 다른 횡단보도를 가로지르면 길이 헷갈리므로 그리지 않는다
+        # 색깔 유도선은 넓은 교차로에서 마주 보는 두 방향까지만, 방향마다 다른 색으로. 정지선 앞 내 차로에도 같은 색을 칠해 어느 색을 따라갈지 알게 한다
+        if big and sum(q.length for q in parts)>20 and len(col)<2 and cp in(None,ph):
+            cp=ph;col.append(g);nc_+=1;k_=20+len(col)%2
+            for q in parts: strip(list(q.coords),0,.5,k_,0,0,None)
+            LL_=e['L'].length
+            en_=min([32]+[b[2]-1 for b in e['bay'] if b[0]==at_b])
+            if LL_-off>40 and en_>19: strip(e['pts'],mo if at_b else -mo,.5,k_,*((LL_-off-en_,off+13) if at_b else (off+13,LL_-off-en_)),None)
+        for h in ed if nl_>1 else ed[-1:]:
+            for q in shapely.get_parts(h.difference(Z)):
+                if q.length>1.5: strip(list(q.coords),0,.15,8,.2,0,None,(),4)
+log('skipped guides',nk_)
 log('colour guides',nc_)
 log('left guides',ng)
 RZ=raised()

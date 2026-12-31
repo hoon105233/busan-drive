@@ -69,7 +69,7 @@ export class Traffic {
   }
   extend(c) {
     while (c.q.length < 5) {
-      const g = c.q[c.q.length - 1]; if (!g.nx) return; const n = g.nx, k = Math.max(0, g.want), h = { e: n.e, dir: n.dir, s0: n.s0, lane: g.m === 1 ? 0 : g.m === 4 ? n.e.lanes - 1 : Math.min(k, n.e.lanes - 1) }; this.choose(h, c.t === 4);
+      const g = c.q[c.q.length - 1]; if (!g.nx) return; const n = g.nx, k = Math.max(0, g.want), h = { e: n.e, dir: n.dir, s0: n.s0, lane: g.m === 1 ? Math.min(Math.max(0, g.want + (g.a?.bay || 0)), n.e.lanes - 1) : g.m === 4 ? n.e.lanes - 1 : Math.min(k, n.e.lanes - 1) }; this.choose(h, c.t === 4);
       const t = { ...g, lane: g.want }; c.q.push(this.curve(t, h), h);
     }
   }
