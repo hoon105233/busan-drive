@@ -15,7 +15,7 @@ export function drawGauge(c, s) {
   g.textAlign = 'center'; g.textBaseline = 'alphabetic'; g.font = '64px DSEG'; g.fillStyle = '#1b2554'; g.fillText('888', 384, 134); g.textAlign = 'right'; g.fillStyle = s.on ? '#ffc46b' : '#46528c'; g.fillText(String(Math.round(s.kmh)), 384 + g.measureText('888').width / 2, 134);
   g.textAlign = 'center'; 'PRND'.split('').forEach((k, i) => { const x = 318 + i * 44, on = k === s.gear; if (on) { g.fillStyle = '#ff7a1a'; g.fillRect(x - 18, 148, 36, 38); } g.font = '30px DoHyeonS'; g.fillStyle = on ? '#160a02' : '#7f8cc6'; g.fillText(k === 'D' && on ? 'D' + (s.g + 1) : k, x, 177); });
   const tri = (x, d, on) => { g.fillStyle = on ? '#3dff9a' : '#222d60'; g.beginPath(); g.moveTo(x + d * 24, 42); g.lineTo(x, 24); g.lineTo(x, 60); g.fill(); }; tri(296, -1, s.L); tri(472, 1, s.R);
-  g.font = '500 17px PlexKR'; const t = (x, w, on, c) => { g.fillStyle = on ? c : '#2b3770'; g.fillText(w, x, 48); }; t(352, '전조등', s.lights, '#7fd0ff'); t(422, '사이드', s.hand, '#ff5a45');
+  g.font = '500 17px PlexKR'; const t = (x, w, on, c) => { g.fillStyle = on ? c : '#2b3770'; g.fillText(w, x, 48); }; t(352, s.high ? '상향등' : '전조등', s.lights, s.high ? '#4f8dff' : '#7fd0ff'); t(422, '사이드', s.hand, '#ff5a45');
   g.fillStyle = '#8f9cd4'; g.font = '500 17px PlexKR'; g.fillText((s.odo / 1000).toFixed(1) + ' km' + (s.dmg ? '   차 상태 ' + Math.ceil(s.cond) + '%' : ''), 384, 214);
 }
 export class MiniMap {
