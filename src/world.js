@@ -65,7 +65,7 @@ function addChunks(scene, g, m, size, far, order = 0) {
   for (const c of cells.values()) {
     all.set(c, o); const q = new THREE.BufferGeometry(); for (const n in g.attributes) q.setAttribute(n, g.attributes[n]); q.setIndex(ib); q.setDrawRange(o, c.length); o += c.length;
     const b = new THREE.Box3(); for (const i of c) b.expandByPoint(v.set(p.getX(i), p.getY(i), p.getZ(i))); q.boundingSphere = b.getBoundingSphere(new THREE.Sphere());
-    const h = new THREE.Mesh(q, m); h.renderOrder = order; h.matrixAutoUpdate = false; h.userData = { c: q.boundingSphere.center, r: q.boundingSphere.radius, far }; scene.add(h); out.push(h);
+    const h = new THREE.Mesh(q, m); h.renderOrder = order; h.matrixAutoUpdate = false; h.userData = { c: q.boundingSphere.center, r: q.boundingSphere.radius, far: typeof far === 'function' ? far(b) : far }; scene.add(h); out.push(h);
   }
   return out;
 }
@@ -136,7 +136,7 @@ export function buildWorld(D, roads, scene) {
   const em = (extra) => mat(`attribute vec2 b; varying vec2 vU; varying float vK; varying vec3 vW; void main(){ vW=position+vec3(0.,${extra ? '.03' : '0.'},0.); vU=vec2(b.x,0.); vK=b.y; gl_Position=projectionMatrix*viewMatrix*vec4(vW,1.); }`, GROUND_FS, { uniforms: pal, side: THREE.DoubleSide, ...(extra ? { polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -8 } : {}) });
   for (const [v, i, x] of [[D.ev, D.ei, 0], [D.mv, D.mi, 1]]) {
     const ib = new THREE.InterleavedBuffer(v, 5), g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.InterleavedBufferAttribute(ib, 3, 0)); g.setAttribute('b', new THREE.InterleavedBufferAttribute(ib, 2, 3)); g.setIndex(new THREE.BufferAttribute(i, 1));
-    const cs = addChunks(scene, g, em(x), 600, x ? 1100 : 0, x); W.chunks.push(...cs); if (!x) cs.forEach((c) => addShadow(scene, W, c, 420));
+    const cs = addChunks(scene, g, em(x), 600, x ? 1100 : (b) => b.max.y > 32 ? 0 : 1800, x); W.chunks.push(...cs); if (!x) cs.forEach((c) => addShadow(scene, W, c, 420));
   }
   const st = new Boxes();
   for (let i = 0; i < D.pill.length; i += 5) { const [x, y, z, a, w] = D.pill.subarray(i, i + 5); st.box(x, (y - 4) / 2, z, 2, y + 4, 2, '#9a9ea2', -a); st.box(x, y - .5, z, 2, 1.1, w * .9, '#9a9ea2', -a); }
@@ -154,7 +154,7 @@ export function buildWorld(D, roads, scene) {
   // 지도 끝에서 끊긴 고가 도로는 공사 막음벽으로 막는다
   { const deg = new Map(), o = {}; for (const e of roads.edges) for (const n of [e.a, e.b]) deg.set(n, (deg.get(n) || 0) + 1);
     for (const e of roads.edges) if (e.hi > 3 && e.len > 25) for (const [n, s] of [[e.a, 1.5], [e.b, e.len - 1.5]]) if (deg.get(n) === 1) { roads.at(e, s, o); if (o.y < 3) continue; const ry = Math.atan2(o.dx, o.dz), k = Math.round(e.w / 1.2), rx = Math.cos(ry), rz = -Math.sin(ry); for (let i = 0; i < k; i++) { const t = (i + .5 - k / 2) * e.w / k; st.box(o.x + rx * t, o.y + .55, o.z + rz * t, e.w / k, 1.1, .5, i % 2 ? '#f4f1ea' : '#e2622b', ry); } } }
-  { const cs = addChunks(scene, st.geo(), objMat(), 500, 0); cs.forEach((c) => addShadow(scene, W, c, 420)); }
+  { const cs = addChunks(scene, st.geo(), objMat(), 500, (b) => b.max.y > 32 ? 0 : 900); W.chunks.push(...cs); cs.forEach((c) => addShadow(scene, W, c, 420)); }
   buildProps(D, scene, W);
   /** 멀리 있는 차선·도로 덧칠은 생략 */
   W.cull = (x, z, k = 1) => { for (const m of W.chunks) { const u = m.userData; if (u.far) m.visible = Math.hypot(u.c.x - x, u.c.z - z) - u.r < u.far * k; } const on = U.uSh.value.z > 0 && W.shadowOn !== false; for (const q of W.shadows) { if (!on) q.visible = false; else if (q.userData.of) { q.visible = true; q.count = q.userData.of.count; } } };
