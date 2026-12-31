@@ -84,7 +84,7 @@ function goSpot() { const s = SPOTS[S.spot], x = (s.at[0] - LON0) * KX, z = -(s.
 function toRoad() { if (X.on) return X.back(); const y = car.y; let best = null, bd = 1e9; const o = {}; for (const e of roads.edges) { if (e.cls > 5) continue; for (let s = 4; s < e.len; s += 10) { roads.at(e, s, o); const d = Math.hypot(o.x - car.x, o.z - car.z) + Math.abs(o.y - y) * 6 + e.cls; if (d < bd) { bd = d; best = { e, s, dir: e.dir || (o.dx * Math.sin(car.th) - o.dz * Math.cos(car.th) >= 0 ? 1 : -1) }; } } } const e = best.e; roads.at(e, best.s, o); const dx = o.dx * best.dir, dz = o.dz * best.dir, l = roads.laneOff(e, e.lanes - 1); car.reset(o.x - dz * l, o.y, o.z + dx * l, Math.atan2(dx, -dz)); toast('가까운 도로로 옮겼어요'); }
 
 function start(fresh) {
-  snd.init(); if (fresh) { X.leave(); Object.assign(st, { pb: false, hh: false, haz: false, wip: false, hb: false, cruise: 0, ci: 0, tt: 0 }); } if (fresh && S.tab !== 'free') { st.guide = 3; X.enter(); } else if (fresh) { goSpot(); car.engine = false; car.rpm = 0; car.gear = 'P'; car.cond = 100; car.odo = 0; st.score = 100; st.sig = 0; traffic.cars.forEach((c) => c.dead = true); time = 0; st.guide = 0; }
+  snd.init(); if (fresh) { X.leave(); Object.assign(st, { pb: false, hh: false, haz: false, wip: false, hb: false, cruise: 0, ci: 0, tt: 0, gq: null }); } if (fresh && S.tab !== 'free') { st.guide = 3; X.enter(); } else if (fresh) { goSpot(); car.engine = false; car.rpm = 0; car.gear = 'P'; car.cond = 100; car.odo = 0; st.score = 100; st.sig = 0; traffic.cars.forEach((c) => c.dead = true); time = 0; st.guide = 0; }
   K.stop(); mode = 'drive'; $('#menu').hidden = true; $('#hud').hidden = false; apply(); canvas.focus(); last = 0;
 }
 function menu() { mode = 'menu'; K.down.clear(); st.horn = false; tp.thr = tp.brk = 0; tw.id = drag = null; $('#menu').hidden = false; $('#hud').hidden = true; $('#touch').hidden = true; $('#resume').hidden = X.on && !!X.x.over; X.sync(); }
@@ -93,7 +93,7 @@ $('#start').onclick = () => start(true); $('#resume').onclick = () => start(fals
 // ---------- 조작
 const act = {
   engine() { const m = car.start(inp.brk); toast(m || '시동을 걸었어요'); snd.tick(90, .25, .3); },
-  gear(g) { const m = car.setGear(g, inp.brk); toast(m); if (!m) snd.tick(220, .12, .05); },
+  gear(g) { const m = car.setGear(g, inp.brk); st.gq = m ? { g, t: 3 } : null; toast(m && (/멈춘/.test(m) ? `차가 멈추면 ${g}로 바뀌어요` : `브레이크를 밟으면 ${g}${g === 'N' ? '으로' : '로'} 바뀌어요`)); if (!m) snd.tick(220, .12, .05); },
   left() { st.sig = st.sig === -1 ? 0 : -1; st.turned = 0; }, right() { st.sig = st.sig === 1 ? 0 : 1; st.turned = 0; },
   light() { st.lights = !st.lights; }, haz() { st.haz = !st.haz; }, wiper() { st.wip = !st.wip; }, high() { st.hb = !st.hb; if (st.hb && !st.lights) toast('전조등을 켜야 상향등이 켜져요'); }, belt() { if (X.on) X.x.setBelt(); }, topv() { if (X.on) X.top = !X.top; }, disp() { st.disp = ((st.disp || 0) + 1) % 3; },
   pbrake() { st.pb = !st.pb; snd.tick(st.pb ? 140 : 190, .3, .07); }, cruise() { if (st.cruise) { st.cruise = 0; st.ci = 0; toast('크루즈를 껐어요'); } else if (car.gear === 'D' && car.v * 3.6 >= 30) { st.cruise = Math.round(car.v * 3.6); st.ci = inp.thr; toast(`크루즈 ${st.cruise} km/h`); } else toast('시속 30 km부터 크루즈를 쓸 수 있어요'); },
@@ -102,7 +102,7 @@ const act = {
 };
 const press = { ...Object.fromEntries('PRND'.split('').map((g) => ['g' + g, () => act.gear(g)])), gup: () => shift(1), gdn: () => shift(-1), road: () => toRoad(), hand() { if (st.pb) act.pbrake(); else if (Math.abs(car.v) < .3) act.pbrake(); else st.hh = true; } };
 /** P R N D 순서로 한 칸씩 */
-function shift(d) { const g = 'PRND'['PRND'.indexOf(car.gear) + d]; if (g) act.gear(g); }
+function shift(d) { const g = 'PRND'['PRND'.indexOf(st.gq ? st.gq.g : car.gear) + d]; if (g) act.gear(g); }
 addEventListener('keydown', (e) => {
   if (K.listen(e)) return; if (e.metaKey || e.altKey || e.ctrlKey && !K.ctrl) return; if (e.code === 'Escape') { if (mode === 'drive') menu(); else if (mode === 'menu' && !$('#resume').hidden) start(false); return; } if (mode !== 'drive') return;
   if (X.frozen) return; const id = K.act(e.code, st.mir >= 0); if (!id) return; K.down.add(e.code); e.preventDefault(); if (e.repeat) return; (press[id] || act[id])?.();
@@ -135,6 +135,8 @@ function cruise(dt) {
 function input(dt) {
   const has = (k) => K.has(k, st.mir >= 0), mv = (a, b, q) => a + Math.max(-q, Math.min(q, b - a)), s = Math.abs(car.v);
   const kt = has('up') ? 1 : 0, kb = has('dn') ? 1 : 0; inp.kt = mv(inp.kt || 0, kt, dt * (kt ? (inp.kt < .4 ? 2.4 : .42) : 5)); inp.kb = mv(inp.kb || 0, kb, dt * (kb ? (inp.kb < .3 ? 3 : .75) : 6)); inp.thr = Math.max(inp.kt, tp.thr); inp.brk = Math.max(inp.kb, tp.brk); if (!has('hand')) st.hh = false; inp.hand = st.pb || !!st.hh; inp.eb = has('eb'); cruise(dt);
+  // 아직 못 바꾸는 기어는 3초 동안 기억했다가, 멈추거나 브레이크를 밟는 순간 바꾼다
+  if (st.gq) { const q = st.gq; if ((q.t -= dt) < 0) st.gq = null; else if (!car.setGear(q.g, inp.brk)) { st.gq = null; snd.tick(220, .12, .05); } }
   if (st.pb && inp.thr > .25 && s < 1 && car.gear !== 'P' && time - (st.pbT ?? -9) > 4) { st.pbT = time; toast('주차 브레이크가 걸려 있어요'); }
   const d = (has('rt') ? 1 : 0) - (has('lt') ? 1 : 0);
   if (tw.id !== null) { inp.steer = tw.ang / WHEEL_TURNS; } else {
@@ -188,7 +190,9 @@ function tick(now) {
     if (!X.on) traffic.update(dt, time, car, model); const c = X.on ? X.course.collide(car) : traffic.collide(car, W.solid(car.x, car.z)); if (c) { car.x += c.nx * c.pen; car.z += c.nz * c.pen; const s = roads.surface(car.x, car.z, car.y); if (!s.ok) { car.x -= c.nx * c.pen; car.z -= c.nz * c.pen; } const rel = car.knock(c.nx, c.nz, c.ov, c.arm); if (rel > .3) { hit = Math.max(hit, rel); if (X.on) X.x.hit(rel); else c.c.v = Math.max(0, c.c.v - rel * .5); if (!X.on) c.c.a = 0; if (S.damage && rel > 2.5) { car.cond = Math.max(0, car.cond - rel * 1.6); if (!car.cond) car.engine = false; } } }
     st.hitCd -= dt; if (hit > 2.5 && st.hitCd <= 0) { st.hitCd = 1.5; snd.tick(60, .6, .25); if (X.on) X.x.hit(hit); else if (S.rules) penalty(5, '충돌'); } if (S.damage && car.cond <= 0 && !st.dead) { st.dead = true; toast('차가 고장 났어요. 메뉴에서 새로 출발하세요', true); } if (car.cond > 0) st.dead = false;
     st.high = st.lights && !!st.hb || K.has('flash', st.mir >= 0); if (car.v > .3 || car.v < -.3) st.tt = (st.tt || 0) + dt; X.wipe(dt); if (X.on) X.update(dt); else rules(dt); const b = (time * 1.45 % 1) < .5; if ((st.sig || st.haz) && b !== st.blinkOn) snd.blink(b); st.blinkOn = b; st.blinkL = (st.sig < 0 || !!st.haz) && b; st.blinkR = (st.sig > 0 || !!st.haz) && b;
-    if (st.sig) { if (inp.steer * st.sig > .12) st.turned = 1; else if (st.turned && Math.abs(inp.steer) < .03) { st.sig = 0; st.turned = 0; } }
+    // 자동 꺼짐: 핸들을 130도 넘게 돌렸거나 차가 실제로 55도 넘게 돈 뒤, 핸들이 돌아오면 끈다. 차로 변경이나 굽은 길에서는 안 꺼진다
+    if (st.sig !== st.sg0) { st.sg0 = st.sig; st.sth = car.th; }
+    if (st.sig) { if (inp.steer * st.sig > .29 || (car.th - st.sth) * st.sig > .96) st.turned = 1; if (st.turned && Math.abs(inp.steer) < .03) { st.sig = 0; st.turned = 0; } }
     camera(dt); cock.wheel.rotation.z = -inp.steer * WHEEL_TURNS * Math.PI / 180; snd.up(car, !S.sound, st.horn);
     U.uCar.value.set(car.x, car.z, Math.sin(car.th), -Math.cos(car.th)); U.uCarY.value = car.y; U.uBeam.value = st.high ? 1.9 : st.lights ? 1 : 0;
   } else if (W) { // 메뉴 배경: 광안대교를 천천히 도는 카메라
