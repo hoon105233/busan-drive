@@ -190,7 +190,9 @@ function tick(now) {
     if (!X.on) traffic.update(dt, time, car, model); const c = X.on ? X.course.collide(car) : traffic.collide(car, W.solid(car.x, car.z)); if (c) { car.x += c.nx * c.pen; car.z += c.nz * c.pen; const s = roads.surface(car.x, car.z, car.y); if (!s.ok) { car.x -= c.nx * c.pen; car.z -= c.nz * c.pen; } const rel = car.knock(c.nx, c.nz, c.ov, c.arm); if (rel > .3) { hit = Math.max(hit, rel); if (X.on) X.x.hit(rel); else c.c.v = Math.max(0, c.c.v - rel * .5); if (!X.on) c.c.a = 0; if (S.damage && rel > 2.5) { car.cond = Math.max(0, car.cond - rel * 1.6); if (!car.cond) car.engine = false; } } }
     st.hitCd -= dt; if (hit > 2.5 && st.hitCd <= 0) { st.hitCd = 1.5; snd.tick(60, .6, .25); if (X.on) X.x.hit(hit); else if (S.rules) penalty(5, '충돌'); } if (S.damage && car.cond <= 0 && !st.dead) { st.dead = true; toast('차가 고장 났어요. 메뉴에서 새로 출발하세요', true); } if (car.cond > 0) st.dead = false;
     st.high = st.lights && !!st.hb || K.has('flash', st.mir >= 0); if (car.v > .3 || car.v < -.3) st.tt = (st.tt || 0) + dt; X.wipe(dt); if (X.on) X.update(dt); else rules(dt); const b = (time * 1.45 % 1) < .5; if ((st.sig || st.haz) && b !== st.blinkOn) snd.blink(b); st.blinkOn = b; st.blinkL = (st.sig < 0 || !!st.haz) && b; st.blinkR = (st.sig > 0 || !!st.haz) && b;
-    if (st.sig) { if (inp.steer * st.sig > .12) st.turned = 1; else if (st.turned && Math.abs(inp.steer) < .03) { st.sig = 0; st.turned = 0; } }
+    // 자동 꺼짐: 핸들을 130도 넘게 돌렸거나 차가 실제로 55도 넘게 돈 뒤, 핸들이 돌아오면 끈다. 차로 변경이나 굽은 길에서는 안 꺼진다
+    if (st.sig !== st.sg0) { st.sg0 = st.sig; st.sth = car.th; }
+    if (st.sig) { if (inp.steer * st.sig > .29 || (car.th - st.sth) * st.sig > .96) st.turned = 1; if (st.turned && Math.abs(inp.steer) < .03) { st.sig = 0; st.turned = 0; } }
     camera(dt); cock.wheel.rotation.z = -inp.steer * WHEEL_TURNS * Math.PI / 180; snd.up(car, !S.sound, st.horn);
     U.uCar.value.set(car.x, car.z, Math.sin(car.th), -Math.cos(car.th)); U.uCarY.value = car.y; U.uBeam.value = st.high ? 1.9 : st.lights ? 1 : 0;
   } else if (W) { // 메뉴 배경: 광안대교를 천천히 도는 카메라
