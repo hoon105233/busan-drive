@@ -30,12 +30,12 @@ const OPT = [
   ['sound', '소리', [[1, '켜기'], [0, '끄기']]],
   ['fps', '프레임 표시', [[1, '켜기'], [0, '끄기']]],
 ];
-const S = { time: 'dusk', traffic: 16, view: 'cockpit', color: COLORS[0], rules: 1, damage: 0, touch: 'auto', pedal: 'slide', quality: 'auto', mirror: 256, sound: 1, fps: 0, spot: 0 };
+const S = { time: 'dusk', traffic: 16, view: 'cockpit', color: COLORS[0], rules: 1, damage: 0, touch: 'auto', pedal: 'slide', quality: 'auto', mirror: 256, sound: 1, fps: 0, spot: 0, scale: .9 };
 try { const o = JSON.parse(localStorage.getItem('busan-drive') || '{}'); for (const k in S) if (k in o) S[k] = o[k]; } catch { }
 const save = () => { try { localStorage.setItem('busan-drive', JSON.stringify(S)); } catch { } };
 
 const canvas = $('#view'); let r;
-try { r = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance', stencil: false }); } catch { $('#err').textContent = '이 브라우저에서 3D 화면(WebGL)을 켤 수 없어요. 크롬 설정에서 그래픽 가속을 켜 주세요.'; throw new Error('no webgl'); }
+try { r = new THREE.WebGLRenderer({ canvas, antialias: new URLSearchParams(location.search).has('aa') || S.quality === 'high', powerPreference: 'high-performance', stencil: false }); } catch { $('#err').textContent = '이 브라우저에서 3D 화면(WebGL)을 켤 수 없어요. 크롬 설정에서 그래픽 가속을 켜 주세요.'; throw new Error('no webgl'); }
 r.outputColorSpace = THREE.LinearSRGBColorSpace; r.autoClear = false; r.info.autoReset = false;
 const scene = new THREE.Scene(), cam = new THREE.PerspectiveCamera(62, 1, .4, 9000), frame = new THREE.Object3D(); frame.rotation.order = 'YXZ'; cam.rotation.order = 'YXZ';
 scene.matrixWorldAutoUpdate = true;
@@ -55,14 +55,14 @@ function apply(k) {
   if (all || k === 'traffic') traffic.setCount(S.traffic);
   if (all || k === 'color') { model.setColor(S.color); cock.setColor(S.color); }
   if (all || k === 'mirror' || k === 'quality') cock.setRes(S.quality === 'low' ? Math.min(S.mirror, 192) : S.mirror);
-  if (all || k === 'quality') { scale = 1; U.uFogD.value = { low: 1100, mid: 1700, high: 2400, auto: 1700 }[S.quality]; resize(); }
+  if (all || k === 'quality') { scale = S.quality === 'auto' ? S.scale : 1; U.uFogD.value = { low: 1100, mid: 1700, high: 2400, auto: 1700 }[S.quality]; resize(); }
   if (k === 'view' || all) $('#hud').classList.toggle('cock', S.view === 'cockpit');
   if (all || k === 'touch') setTouch(S.touch === 'on' || (S.touch === 'auto' && touching));
   $('#score').hidden = !S.rules; $('#fps').hidden = !S.fps;
 }
 function setTouch(on) { $('#touch').hidden = !on || mode !== 'drive'; document.body.classList.toggle('touching', on); }
 function resize() {
-  const w = innerWidth, h = innerHeight, base = { low: .75, mid: 1, high: Math.min(devicePixelRatio, 1.5), auto: Math.min(devicePixelRatio, 1.25) }[S.quality]; r.setPixelRatio(base * scale); r.setSize(w, h, false);
+  const w = innerWidth, h = innerHeight, base = { low: .75, mid: 1, high: Math.min(devicePixelRatio, 1.5), auto: 1 }[S.quality]; r.setPixelRatio(base * scale); r.setSize(w, h, false);
   const a = w / h, vf = a >= 1.7 ? 62 : Math.min(82, 2 * Math.atan(Math.tan(31 * Math.PI / 180) * 1.7 / a) * 180 / Math.PI); for (const c of [cam, cock?.cam]) if (c) { c.aspect = a; c.fov = vf; c.updateProjectionMatrix(); }
 }
 addEventListener('resize', resize);
@@ -166,14 +166,15 @@ function tick(now) {
   }
   if (W) {
     W.updateSignals(time); W.updateProps(mode === 'drive' ? car.x : cam.position.x, mode === 'drive' ? car.z : cam.position.z, 330); W.pool.visible = U.uNight.value > .2; W.sea.position.x = Math.round(cam.position.x / 100) * 100; W.sea.position.z = Math.round(cam.position.z / 100) * 100;
-    model.group.visible = mode === 'drive'; if (mode === 'drive') model.update(car, st); const ck = mode === 'drive' && S.view === 'cockpit';
+    model.group.visible = mode === 'drive'; if (mode === 'drive') model.update(car, st); const ck = mode === 'drive' && S.view === 'cockpit', gl = r.getContext();
     if (ck) cock.renderMirrors(r, scene, car, S.quality === 'low' || pf.half ? (pf.odd = !pf.odd) ? 1 : 0 : S.quality === 'high' ? 2 : 1, model);
-    model.group.visible = mode === 'drive' && S.view === 'chase'; r.clear(); r.render(scene, cam);
-    if (ck) { r.clearDepth(); r.render(cock.scene, cock.cam); }
+    model.group.visible = mode === 'drive' && S.view === 'chase'; r.clear();
+    if (ck) { gl.depthRange(0, .02); r.render(cock.scene, cock.cam); gl.depthRange(.02, 1); } // 운전석을 먼저 그려 가려지는 바깥은 칠하지 않는다
+    r.render(scene, cam); if (ck) gl.depthRange(0, 1);
   }
   uiT += dt; if (mode === 'drive' && uiT > .05) { uiT = 0; ui(); }
   // 성능에 맞춰 해상도 자동 조절
-  pf.n++; pf.t += raw; if (pf.t > 1) { pf.fps = pf.n / pf.t; pf.n = pf.t = 0; if (S.fps) $('#fps').textContent = `${Math.round(pf.fps)} fps · 해상도 ${Math.round(r.getPixelRatio() * 100)}% · 그리기 ${r.info.render.calls}`; if (S.quality === 'auto' && W && !document.hidden) { if (pf.fps < 47) { pf.good = 0; if (++pf.slow >= 2) { pf.slow = 0; if (scale > .5) { scale = Math.max(.5, scale - .12); resize(); } else pf.half = true; } } else { pf.slow = 0; if (pf.fps > 57 && ++pf.good > 12 && scale < 1) { pf.good = 0; scale = Math.min(1, scale + .06); resize(); } } } }
+  pf.n++; pf.t += raw; if (pf.t > 1) { pf.fps = pf.n / pf.t; pf.n = pf.t = 0; if (S.fps) $('#fps').textContent = `${Math.round(pf.fps)} fps · 해상도 ${Math.round(r.getPixelRatio() * 100)}% · 그리기 ${r.info.render.calls}`; if (S.quality === 'auto' && W && !document.hidden) { if (pf.fps < 47) { pf.good = 0; if (++pf.slow >= 2) { pf.slow = 0; if (scale > .5) { S.scale = scale = Math.max(.5, scale - .1); resize(); save(); } else pf.half = true; } } else { pf.slow = 0; if (pf.fps > 57 && ++pf.good > 12 && scale < 1) { pf.good = 0; S.scale = scale = Math.min(1, scale + .05); resize(); save(); } } } }
 }
 let ln = '', rt = 0;
 function ui() {

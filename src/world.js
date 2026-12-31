@@ -17,7 +17,7 @@ export function setTime(k) { const t = TIMES[k]; U.uTop.value.copy(t.top); U.uHo
 
 const COMMON = `
 uniform vec3 uTop,uHor,uFog,uSun,uSunD,uTint,uSea; uniform float uAmb,uDif,uNight,uTime,uFogD,uCarY,uBeam; uniform vec4 uCar;
-vec3 fogit(vec3 c,vec3 w){ float d=distance(w,cameraPosition); float f=1.-exp(-pow(d/uFogD,1.5)); return mix(c,uFog,min(f,.9)); }
+vec3 fogit(vec3 c,vec3 w){ float d=distance(w,cameraPosition); float f=1.-exp(-d/uFogD*sqrt(d/uFogD)); return mix(c,uFog,min(f,.9)); }
 vec3 lit(vec3 c,vec3 n){ return c*(uTint*uAmb*(.8+.2*n.y)+uSun*uDif*max(dot(n,uSunD),0.))*1.25; }
 float beam(vec3 w){ if(uBeam<.5) return 0.; vec2 d=w.xz-uCar.xy; float f=dot(d,uCar.zw); float s=abs(d.x*uCar.w-d.y*uCar.z);
   float b=smoothstep(1.5,7.,f)*(1.-smoothstep(22.,60.,f))*(1.-smoothstep(.35,1.,s/(2.2+f*.33))); return b*(1.-smoothstep(1.5,4.,abs(w.y-uCarY))); }`;
@@ -75,28 +75,31 @@ const PAL = ['#a2a78f', '#7fa468', '#e6d3a0', '#b9b2a6', '#c0bab0', '#4d5057', '
 export function buildWorld(D, roads, scene) {
   const W = { tiles: [] }, M = D.meta;
   // 하늘
-  const sky = new THREE.Mesh(new THREE.SphereGeometry(4000, 24, 12), mat(`varying vec3 vD; void main(){ vD=position; vec4 p=projectionMatrix*mat4(mat3(viewMatrix))*vec4(position,1.); gl_Position=p.xyww; }`,
+  const sky = new THREE.Mesh(new THREE.SphereGeometry(4000, 24, 12), mat(`varying vec3 vD; void main(){ vD=position; vec4 p=projectionMatrix*mat4(mat3(viewMatrix))*vec4(position,1.); gl_Position=vec4(p.xy,p.w*.99999,p.w); }`,
     `varying vec3 vD; void main(){ vec3 d=normalize(vD); float h=max(d.y,0.); vec3 c=mix(uHor,uTop,pow(min(h*1.9,1.),.55)); float s=max(dot(d,uSunD),0.); c+=uSun*(pow(s,350.)*.9+pow(s,9.)*.16)*(1.-uNight*.35);
-     c=mix(uFog,c,smoothstep(-.01,.09,d.y)); vec3 q=floor(d*170.); float r=fract(sin(dot(q,vec3(12.98,78.2,37.7)))*43758.5); c+=step(.9975,r)*step(.9,uNight)*smoothstep(.08,.4,d.y)*.7; gl_FragColor=vec4(c,1.); }`, { side: THREE.BackSide, depthWrite: false, depthTest: false }));
-  sky.frustumCulled = false; sky.renderOrder = -10; scene.add(sky);
+     c=mix(uFog,c,smoothstep(-.01,.09,d.y)); vec3 q=floor(d*170.); float r=fract(sin(dot(q,vec3(12.98,78.2,37.7)))*43758.5); c+=step(.9975,r)*step(.9,uNight)*smoothstep(.08,.4,d.y)*.7; gl_FragColor=vec4(c,1.); }`, { side: THREE.BackSide, depthWrite: false }));
+  sky.frustumCulled = false; sky.renderOrder = 6; scene.add(sky);
   // 바다
   const sea = new THREE.Mesh(new THREE.PlaneGeometry(16000, 16000).rotateX(-Math.PI / 2), mat(`varying vec3 vW; void main(){ vec4 p=modelMatrix*vec4(position,1.); vW=p.xyz; gl_Position=projectionMatrix*viewMatrix*p; }`,
     `varying vec3 vW; void main(){ vec3 v=normalize(cameraPosition-vW); float d=distance(vW,cameraPosition); float a=1.-smoothstep(60.,900.,d); vec2 p=vW.xz;
      vec3 n=normalize(vec3((sin(p.x*.21+uTime*.9)+sin(p.y*.33+p.x*.1+uTime*1.3))*.05*a,1.,(sin(p.y*.27-uTime*1.1)+sin(p.x*.4-p.y*.17+uTime))*.05*a));
      float f=pow(1.-max(dot(n,v),0.),4.); vec3 c=mix(uSea,mix(uHor,uTop,.35),f*.75); float s=max(dot(reflect(-v,n),uSunD),0.); c+=uSun*pow(s,90.)*.5; gl_FragColor=vec4(fogit(c,vW),1.); }`));
-  sea.position.y = -3; sea.renderOrder = -9; scene.add(sea); W.sea = sea;
+  sea.position.y = -3; sea.renderOrder = 5; scene.add(sea); W.sea = sea;
   // 해안 벽
   { const p = [], c = D.coast; for (let i = 0; i < c.length; i += 4) { const a = c[i], b = c[i + 1], x = c[i + 2], z = c[i + 3]; p.push(a, 0, b, a, -3.2, b, x, 0, z, x, 0, z, a, -3.2, b, x, -3.2, z); }
     const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(p, 3));
-    const m = new THREE.Mesh(g, mat(`varying vec3 vW; void main(){ vW=position; gl_Position=projectionMatrix*viewMatrix*vec4(position,1.); }`, `varying vec3 vW; void main(){ gl_FragColor=vec4(fogit(lit(vec3(.52,.52,.5),vec3(0.,.6,.3)),vW),1.); }`, { side: THREE.DoubleSide })); m.renderOrder = -8; scene.add(m); }
+    const m = new THREE.Mesh(g, mat(`varying vec3 vW; void main(){ vW=position; gl_Position=projectionMatrix*viewMatrix*vec4(position,1.); }`, `varying vec3 vW; void main(){ gl_FragColor=vec4(fogit(lit(vec3(.52,.52,.5),vec3(0.,.6,.3)),vW),1.); }`, { side: THREE.DoubleSide })); m.renderOrder = 4; scene.add(m); }
   // 땅·도로·차선: 한 타일 = 그리기 한 번 (순서대로 덧칠)
   const pal = { uPal: { value: PAL } };
-  const gm = mat(`attribute vec4 a; varying vec2 vU; varying float vK; varying vec3 vW; void main(){ vec4 p=modelMatrix*vec4(a.x/80.,0.,a.y/80.,1.); vW=p.xyz; vU=vec2(a.z/50.,0.); vK=a.w; gl_Position=projectionMatrix*viewMatrix*p; }`, GROUND_FS, { uniforms: pal, depthWrite: false, side: THREE.DoubleSide });
+  // 땅은 깊이를 남겨 바다·하늘이 가려진 곳을 다시 칠하지 않게 하고, 그 위 도로·차선은 덧칠만 한다
+  const GV = `attribute vec4 a; varying vec2 vU; varying float vK; varying vec3 vW; void main(){ vec4 p=modelMatrix*vec4(a.x/80.,0.,a.y/80.,1.); vW=p.xyz; vU=vec2(a.z/50.,0.); vK=a.w; gl_Position=projectionMatrix*viewMatrix*p; }`;
+  const base = mat(GV, GROUND_FS, { uniforms: pal, side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: 2, polygonOffsetUnits: 16 }), over = mat(GV, GROUND_FS, { uniforms: pal, side: THREE.DoubleSide, depthWrite: false });
   for (const [x, z, vo, vn, io, ino] of M.tiles) {
-    const g = new THREE.BufferGeometry(); g.setAttribute('a', new THREE.BufferAttribute(D.tv.subarray(vo * 4, (vo + vn) * 4), 4));
-    g.setIndex(new THREE.BufferAttribute(vn < 65536 ? new Uint16Array(D.ti.subarray(io, io + ino)) : D.ti.subarray(io, io + ino), 1));
-    g.boundingSphere = new THREE.Sphere(new THREE.Vector3(330, 0, 330), 440);
-    const m = new THREE.Mesh(g, gm); m.position.set(x, 0, z); m.renderOrder = -5; m.matrixAutoUpdate = false; m.updateMatrix(); scene.add(m); W.tiles.push(m);
+    const at = new THREE.BufferAttribute(D.tv.subarray(vo * 4, (vo + vn) * 4), 4), src = D.ti.subarray(io, io + ino), ix = new THREE.BufferAttribute(vn < 65536 ? new Uint16Array(src) : src, 1);
+    let n = 0; while (n < ino && D.tv[(vo + src[n]) * 4 + 3] === 0) n += 3;
+    for (const [mt, s0, c, ro] of [[base, 0, n, -6], [over, n, ino - n, -5]]) { if (!c) continue;
+      const g = new THREE.BufferGeometry(); g.setAttribute('a', at); g.setIndex(ix); g.setDrawRange(s0, c); g.boundingSphere = new THREE.Sphere(new THREE.Vector3(330, 0, 330), 440);
+      const m = new THREE.Mesh(g, mt); m.position.set(x, 0, z); m.renderOrder = ro; m.matrixAutoUpdate = false; m.updateMatrix(); scene.add(m); W.tiles.push(m); }
   }
   // 고가·광안대교
   const em = (extra) => mat(`attribute vec2 b; varying vec2 vU; varying float vK; varying vec3 vW; void main(){ vW=position+vec3(0.,${extra ? '.03' : '0.'},0.); vU=vec2(b.x,0.); vK=b.y; gl_Position=projectionMatrix*viewMatrix*vec4(vW,1.); }`, GROUND_FS, { uniforms: pal, side: THREE.DoubleSide, ...(extra ? { polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -8 } : {}) });
