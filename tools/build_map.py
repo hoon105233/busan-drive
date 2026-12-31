@@ -397,19 +397,27 @@ for e in edges:
     if not b_: e['bay']=[];continue
     room=e['L'].length-sum(o for _,o in b_);
     for b in b_: k_=min(1,(room-6)/len(b_)/68); b+= [round(max(18,43*k_),1),round(25*k_,1)]
+def bayj(e): # 양쪽 대기 차로가 가까우면 가운데를 좁히지 않고 중앙선을 비스듬히 잇는다
+    if len(e['bay'])<2: return None
+    a=next(b for b in e['bay'] if not b[0]);b=next(b for b in e['bay'] if b[0]);x0=a[1]+a[2];x1=e['L'].length-b[1]-b[2]
+    return (x0,x1) if x1-x0<110 else None
 def bayv(e,d):
+    if bayj(e): return 1
     v=0
     for at_b,off,lb,lt in e['bay']:
         q=e['L'].length-d if at_b else d; v=max(v,min(1,max(0,(off+lb+lt-q)/lt)))
     return v*v*(3-2*v)
 def bays(e,d):
+    j=bayj(e)
+    if j: t=min(1,max(0,(d-j[0])/(j[1]-j[0])));return BH*(1-2*t*t*(3-2*t))
     v=0;s=0
     for at_b,off,lb,lt in e['bay']:
         q=e['L'].length-d if at_b else d; t=min(1,max(0,(off+lb+lt-q)/lt))
         if t>v: v=t;s=-1 if at_b else 1
     return s*BH*v*v*(3-2*v)
 def dens(e):
-    r=set()
+    r=set();j=bayj(e)
+    if j: return sorted(round(x,2) for x in np.linspace(j[0],j[1],16) if 0<x<e['L'].length)
     for at_b,off,lb,lt in e['bay']:
         for q in np.linspace(off+lb,off+lb+lt,8): r.add(round(e['L'].length-q if at_b else q,2))
     return sorted(x for x in r if 0<x<e['L'].length)
@@ -442,6 +450,7 @@ for e in edges:
             d_=LL_-q if at_b else q;a_=e['L'].interpolate(d_).coords[0];b0=e['L'].interpolate(max(0,d_-.5)).coords[0];b1=e['L'].interpolate(min(LL_,d_+.5)).coords[0];l_=math.dist(b0,b1);nx_,nz_=-(b1[1]-b0[1])/l_,(b1[0]-b0[0])/l_;h_=e['w']/2+BH*bayv(e,d_);g_.append(((a_[0]+nx_*h_,a_[1]+nz_*h_),(a_[0]-nx_*h_,a_[1]-nz_*h_)))
         wd=[Polygon([p0[0],p1[0],p1[1],p0[1]]).buffer(.02) for p0,p1 in zip(g_,g_[1:]) if math.dist(p0[0],p1[0])>.05]
         # 굽은 길에서도 맞게 촘촘히
+        if bayj(e): wd=[e['L'].buffer(e['w']/2+BH,cap_style='flat')]
         gr.append(unary_union([shapely.make_valid(q) for q in wd]).union(shapely.ops.substring(e['L'],*( (LL_-off-lb,LL_) if at_b else (0,off+lb))).buffer(e['w']/2+BH,cap_style='flat')))
         swM.append(gr[-1].buffer(3.2,join_style='mitre',cap_style='flat'))
     for ln in ([e['L']] if e['hi']<=.06 else ground_runs(e)):
@@ -687,7 +696,7 @@ for e in edges:
                     if off+back+7>e['L'].length*.92: continue
                     d_=e['L'].length-off-back if at_b else off+back;b_=BH*bayv(e,d_)
                     if bay and q==0:
-                        if bayv(e,d_)<.95: continue
+                        if back+7>next(b[2] for b in e['bay'] if b[0]==at_b): continue
                         o=.1
                     else: k=q-bay;o=(-w/2+.4+(k+.5)*lw) if e['dir'] else .2+(k+.5)*lw+b_
                     arrow(e,at_b,d_,o,m)

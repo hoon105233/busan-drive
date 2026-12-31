@@ -41,6 +41,7 @@ export class Roads {
     }
     const [mx, mz, ms, mw, mh] = D.meta.mask; Object.assign(this, { mx, mz, ms, mw, mh });
     for (let i = 0; i < D.by.length; i += 5) (this.edges[D.by[i]].bay ||= []).push({ b: D.by[i + 1], off: D.by[i + 2], lb: D.by[i + 3], lt: D.by[i + 4] });
+    for (const e of this.edges) if (e.bay?.length > 1) e.wide = e.len - e.bay.reduce((a, b) => a + b.off + b.lb, 0) < 110;
     // 신호 교차로: 접근로마다 갈 수 있는 방향(1 좌, 2 직, 4 우)과 차로 배정을 읽어 현시를 짠다
     this.signals = [];
     for (let i = 0; i < D.sg.length; i += 4) {
@@ -81,7 +82,8 @@ export class Roads {
     // 보행 신호: 그 횡단보도를 지나는 직진·좌회전이 없는 현시에 켠다
     for (const x of s.xw) { x.on = P.map((p) => !s.ap.some((a) => { const S = p.S.has(a), L = p.L.has(a); if (!S && !L) return false; if (Math.cos(this.legAng(a.e, a.dir > 0) - x.ang) > .8) return true; const m = this.turn(a, x.ang); return m === 2 && S || m === 1 && L; })); }
   }
-  bayAt(e, s) { if (!e.bay) return 0; let v = 0; for (const b of e.bay) { const q = b.b ? e.len - s : s, t = (b.off + b.lb + b.lt - q) / b.lt; v = Math.max(v, t < 0 ? 0 : t > 1 ? 1 : t); } return v * v * (3 - 2 * v); }
+  inBay(e, s) { return !!e.bay?.some((q) => (q.b ? e.len - s : s) < q.off + q.lb + q.lt * .4); }
+  bayAt(e, s) { if (!e.bay) return 0; if (e.wide) return 1; let v = 0; for (const b of e.bay) { const q = b.b ? e.len - s : s, t = (b.off + b.lb + b.lt - q) / b.lt; v = Math.max(v, t < 0 ? 0 : t > 1 ? 1 : t); } return v * v * (3 - 2 * v); }
   hAt(e, j, t, l) { const p = this.p, q = (e.o + j) * 3 + 1, a = p[q], b = p[q + 3]; if (!e.sl) return a + (b - a) * t; const t2 = t * t, t3 = t2 * t; return a * (2 * t3 - 3 * t2 + 1) + b * (3 * t2 - 2 * t3) + l * (e.sl[j] * (t3 - 2 * t2 + t) + e.sl[j + 1] * (t3 - t2)); }
   addCell(e, j) {
     const p = this.p, q = (e.o + j) * 3, m = e.w / 2 + 2;
@@ -152,7 +154,7 @@ export class Roads {
     const T = e.tg, i = lo * 2, a = T[i] + (T[i + 2] - T[i]) * t, b = T[i + 1] + (T[i + 3] - T[i + 1]) * t, m = Math.sqrt(a * a + b * b) || 1; o.dx = a / m; o.dz = b / m; return o; // 꼭짓점에서도 방향이 끊기지 않게 이어 읽는다
   }
   /** 차로 중심의 옆거리(진행 방향 기준 오른쪽 +) */
-  laneOff(e, k, s) { const b = e.bay && s !== undefined ? 1.5 * this.bayAt(e, s) : 0; if (k < 0) return b > .9 ? .1 : .2 + .5 * e.lw + b; return e.dir ? -e.w / 2 + .4 + (k + .5) * e.lw : (e.lanes > 1 || e.cls < 3 ? .2 + (k + .5) * e.lw + b : e.w / 4); }
+  laneOff(e, k, s) { const b = e.bay && s !== undefined ? 1.5 * this.bayAt(e, s) : 0; if (k < 0) return this.inBay(e, s) ? .1 : .2 + .5 * e.lw + b; return e.dir ? -e.w / 2 + .4 + (k + .5) * e.lw : (e.lanes > 1 || e.cls < 3 ? .2 + (k + .5) * e.lw + b : e.w / 4); }
 }
 
 /** 신호 상태. s 직진·l 좌회전: 0 정지, 1 노랑, 2 진행 / left: 바뀔 때까지 남은 시간 */
