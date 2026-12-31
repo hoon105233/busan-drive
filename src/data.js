@@ -78,9 +78,16 @@ export class Roads {
       for (const a of stem) add([], [a], 14); // T자 끝
     }
     if (P.length === 1) P.push({ S: new Set(), L: new Set(), d: 14 });
+    for (const p of P) p.R = new Set();
     let t = 0; for (const p of P) { p.t = t; t += p.d + 4; } s.cy = t; s.of = s.id * 17.3 % t;
     // 보행 신호: 그 횡단보도를 지나는 직진·좌회전이 없는 현시에 켠다
     for (const x of s.xw) { x.on = P.map((p) => !s.ap.some((a) => { const S = p.S.has(a), L = p.L.has(a); if (!S && !L) return false; if (Math.cos(this.legAng(a.e, a.dir > 0) - x.ang) > .8) return true; const m = this.turn(a, x.ang); return m === 2 && S || m === 1 && L; })); }
+    // 우회전 전용 차로가 있는 곳에만 우회전 신호등: 건너는 사람도, 같은 길로 들어오는 차도 없을 때 초록 화살표
+    for (const a of s.ap) {
+      a.rs = false; if (a.lanes[a.lanes.length - 1] !== 4 || !(a.mv & 2) || !a.rt[4]) continue; const x = s.xw.find((q) => q.e === a.rt[4].e); if (!x) continue;
+      P.forEach((p, i) => { if (!x.on[i] && !s.ap.some((b) => b !== a && (this.turn(b, x.ang) === 2 && p.S.has(b) || this.turn(b, x.ang) === 1 && (p.L.has(b) || b.perm && p.S.has(b))))) p.R.add(a); });
+      a.rs = P.some((p) => p.R.has(a));
+    }
   }
   inBay(e, s) { return !!e.bay?.some((q) => (q.b ? e.len - s : s) < q.off + q.lb + q.lt * .4); }
   bayAt(e, s) { if (!e.bay) return 0; if (e.wide) return 1; let v = 0; for (const b of e.bay) { const q = b.b ? e.len - s : s, t = (b.off + b.lb + b.lt - q) / b.lt; v = Math.max(v, t < 0 ? 0 : t > 1 ? 1 : t); } return v * v * (3 - 2 * v); }
@@ -129,7 +136,7 @@ export class Roads {
     this.each(x, z, (e, s, lat, h, dx, dz, ov) => { if (e !== pe) { flush(); pe = null; } if (!pe || Math.abs(lat) < Math.abs(pl)) { pe = e; pl = lat; ps = s; ph = h; px = dx; pz = dz; po = ov; } });
     flush();
     if (own && pf.hi > .06 && (own.over <= 0 || best)) return { ok: true, h: own.h, road: own };
-    if (best) { if (best.e.hi > .06 || y > .4) return { ok: true, h: hs / ws, road: best }; const k = this.raised(x, z); return { ok: true, h: k * .14, road: best, raised: k > .02 && k < .98 }; }
+    if (best) { if (best.e.hi > .06 || y > .4) return { ok: true, h: hs / ws, road: best }; const k = best.over < -.3 ? 0 : this.raised(x, z); return { ok: true, h: k * .14, road: best, raised: k > .02 && k < .98 }; }
     if (end) return { ok: true, h: end.h, road: end };
     if (y > .8) return { ok: false, rail: near, h: y };
     if (wall) return { ok: false, rail: null, h: y };
@@ -139,7 +146,7 @@ export class Roads {
   /** 보도·중앙분리대처럼 턱이 있는 곳: 0~1 (1 m 격자를 부드럽게 읽는다) */
   raised(x, z) {
     const [X, Z, w, h] = this.D.meta.rz, r = this.D.rz, W = (w + 7) >> 3, b = (i, j) => i < 0 || j < 0 || i >= w || j >= h ? 0 : r[j * W + (i >> 3)] >> (7 - (i & 7)) & 1; x -= X + .5; z -= Z + .5; const i = Math.floor(x), j = Math.floor(z), u = x - i, v = z - j;
-    return (b(i, j) * (1 - u) + b(i + 1, j) * u) * (1 - v) + (b(i, j + 1) * (1 - u) + b(i + 1, j + 1) * u) * v;
+    const k = ((b(i, j) * (1 - u) + b(i + 1, j) * u) * (1 - v) + (b(i, j + 1) * (1 - u) + b(i + 1, j + 1) * u) * v - .5) / .4; return k <= 0 ? 0 : k >= 1 ? 1 : k;
   }
   blocked(x, z) {
     const i = Math.floor((x - this.mx) / this.ms), j = Math.floor((z - this.mz) / this.ms);
@@ -161,7 +168,7 @@ export class Roads {
 const Q = { s: 0, l: 0, left: 0 };
 export function sigState(a, t, o = Q) {
   const S = a.s, P = S.phases, u = (t + S.of) % S.cy; let i = P.length - 1; while (i && u < P[i].t) i--; const p = P[i], q = P[(i + 1) % P.length], e = u - p.t - p.d;
-  const f = (k) => !p[k].has(a) ? 0 : e < 0 || q[k].has(a) ? 2 : e < 3 ? 1 : 0; o.s = f('S'); o.l = f('L'); o.left = -e; return o;
+  const f = (k) => !p[k].has(a) ? 0 : e < 0 || q[k].has(a) ? 2 : e < 3 ? 1 : 0; o.s = f('S'); o.l = f('L'); o.r = a.rs ? f('R') : 0; o.left = -e; return o;
 }
 /** 보행 신호: 0 빨강, 1 깜빡임, 2 초록, 남은 초 */
 export function walkState(s, x, t, o) { const P = s.phases, u = (t + s.of) % s.cy; let i = P.length - 1; while (i && u < P[i].t) i--; const p = P[i], e = p.d - (u - p.t); o.s = !x.on[i] || e < 1 ? 0 : u - p.t < 1 ? 0 : e > p.d * .55 ? 2 : 1; o.left = Math.ceil(e - 1); return o; }

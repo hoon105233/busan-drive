@@ -44,9 +44,14 @@ export class Traffic {
     const e = g.e; this.r.at(e, g.dir > 0 ? s : e.len - s, o); o.dx *= g.dir; o.dz *= g.dir; o.x -= o.dz * lat; o.z += o.dx * lat; return o;
   }
   curve(g, h) {
-    const a = this.pose(g, g.s1, this.laneAt(g, g.s1), {}), b = this.pose(h, h.s0, this.laneAt(h, h.s0), {}), D = Math.hypot(b.x - a.x, b.z - a.z), k = D * .39, T = []; let L = 0;
+    const a = this.pose(g, g.s1, this.laneAt(g, g.s1), {}), b = this.pose(h, h.s0, this.laneAt(h, h.s0), {}), T = []; let L = 0;
+    // 들어가는 직선과 나가는 직선 사이를 원에 가까운 곡선으로 잇는다(바닥 유도선과 같은 식)
+    const X = a.dx * b.dz - a.dz * b.dx, px = b.x - a.x, pz = b.z - a.z; let A = (px * b.dz - pz * b.dx) / (X || 1), B = -(px * a.dz - pz * a.dx) / (X || 1); const ok = Math.abs(X) > .3 && A > 1.5 && B > 1.5, th = Math.atan2(Math.abs(X), a.dx * b.dx + a.dz * b.dz), c = ok ? Math.min(A, B, 30 * Math.tan(th / 2)) : 0;
+    if (ok) { if (A - c > .02) { T.push([a.x, a.z, a.dx, a.dz, 0]); L = A - c; a.x += a.dx * L; a.z += a.dz * L; } B -= c; b.x -= b.dx * B; b.z -= b.dz * B; }
+    const D = Math.hypot(b.x - a.x, b.z - a.z), k = ok ? c * .57 : D * .39, n0 = T.length;
     for (let i = 0; i <= 12; i++) { const t = i / 12, q = 1 - t, c0 = q * q * q, c1 = 3 * q * q * t, c2 = 3 * q * t * t, c3 = t * t * t, x = c0 * a.x + c1 * (a.x + a.dx * k) + c2 * (b.x - b.dx * k) + c3 * b.x, z = c0 * a.z + c1 * (a.z + a.dz * k) + c2 * (b.z - b.dz * k) + c3 * b.z;
-      let hx = q * q * a.dx * k + 2 * q * t * (b.x - b.dx * k - a.x - a.dx * k) + t * t * b.dx * k, hz = q * q * a.dz * k + 2 * q * t * (b.z - b.dz * k - a.z - a.dz * k) + t * t * b.dz * k; const l = Math.hypot(hx, hz) || 1; if (i) L += Math.hypot(x - T[i - 1][0], z - T[i - 1][1]); T.push([x, z, hx / l, hz / l, L]); }
+      let hx = q * q * a.dx * k + 2 * q * t * (b.x - b.dx * k - a.x - a.dx * k) + t * t * b.dx * k, hz = q * q * a.dz * k + 2 * q * t * (b.z - b.dz * k - a.z - a.dz * k) + t * t * b.dz * k; const l = Math.hypot(hx, hz) || 1; if (i) L += Math.hypot(x - T[i + n0 - 1][0], z - T[i + n0 - 1][1]); T.push([x, z, hx / l, hz / l, L]); }
+    if (ok && B > .02) { L += B; T.push([b.x + b.dx * B, b.z + b.dz * B, b.dx, b.dz, L]); }
     return { cv: T, len: L, s0: 0, s1: L, y0: a.y, y1: b.y, v: Math.min(g.e.spd, h.e.spd) / 3.6, m: g.m };
   }
   /** 이 길 끝에서 어디로 갈지 정하고, 그 방향 차로를 고른다 */
@@ -56,8 +61,8 @@ export class Traffic {
       const W = { 1: 1, 2: big ? 6 : 3, 4: big ? .4 : 1 }, op = [1, 2, 4].filter((m) => a.rt[m]); let t = 0; for (const m of op) t += W[m]; t *= Math.random(); let m = op[0]; for (const q of op) { t -= W[q]; if (t <= 0) { m = q; break; } }
       let best = null; a.lanes.forEach((q, i) => { if (q & m) { const k = i - a.bay, d = Math.abs(k - g.lane); if (!best || d < best[1]) best = [k, d]; } }); g.want = best ? best[0] : g.lane; g.m = m; g.a = a; g.s1 = Math.min(e.len, Math.max(g.s0 + 1, e.len - a.off)); g.nx = a.rt[m]; return;
     }
-    const nd = g.dir > 0 ? e.b : e.a, o = this.o; this.r.at(e, g.dir > 0 ? e.len : 0, o); const dx = o.dx * g.dir, dz = o.dz * g.dir; let best = null, bs = -1e9;
-    for (const [h, d] of this.r.out[nd]) { if (h === e) continue; this.r.at(h, d > 0 ? 0 : h.len, o); const hx = o.dx * d, hz = o.dz * d, cs = hx * dx + hz * dz; if (cs < -.55) continue; const sc = cs * 1.4 + (h.cls < 3 ? 2 : h.cls * -.6) + (h.name === e.name ? .7 : 0) + Math.random() * 1.7 - (big && h.cls > 2 ? 6 : 0); if (sc > bs) { bs = sc; best = [h, d, cs, dx * hz - dz * hx]; } }
+    const nd = g.dir > 0 ? e.b : e.a, o = this.o; this.r.at(e, g.dir > 0 ? e.len : 0, o); const dx = o.dx * g.dir, dz = o.dz * g.dir, ex = o.x, ez = o.z; let best = null, bs = -1e9;
+    for (const [h, d] of this.r.out[nd]) { if (h === e) continue; this.r.at(h, d > 0 ? 0 : h.len, o); if (Math.hypot(o.x - ex, o.z - ez) > 30) continue; const hx = o.dx * d, hz = o.dz * d, cs = hx * dx + hz * dz; if (cs < -.55) continue; const sc = cs * 1.4 + (h.cls < 3 ? 2 : h.cls * -.6) + (h.name === e.name ? .7 : 0) + Math.random() * 1.7 - (big && h.cls > 2 ? 6 : 0); if (sc > bs) { bs = sc; best = [h, d, cs, dx * hz - dz * hx]; } }
     if (!best) { g.nx = null; g.want = g.lane; return; } const [h, d, cs, sn] = best, m = cs > .75 ? 2 : sn > 0 ? 4 : 1, c1 = Math.min(e.len * .42, m === 2 ? 5 : m === 4 ? h.w / 2 + 3 : h.w / 2 + 1.5), c2 = Math.min(h.len * .42, m === 2 ? 5 : m === 4 ? e.w / 2 + 3 : e.w / 2 + 4);
     g.m = m; g.s1 = Math.min(e.len, Math.max(g.s0 + .5, e.len - c1)); g.nx = { e: h, dir: d, s0: c2 }; g.want = m === 1 ? 0 : m === 4 ? e.lanes - 1 : Math.min(g.lane, e.lanes - 1);
     let my = 9, mx = -1; for (const [q] of this.r.out[nd]) { if (q !== e && q !== h) mx = Math.max(mx, 9 - q.cls); my = Math.min(my, q.cls); } g.yield = m !== 2 && h.cls <= e.cls && e.cls > 0 || e.cls > my; if (e.hi > 1) g.yield = false; // 큰길로 들어갈 때는 양보
@@ -99,7 +104,7 @@ export class Traffic {
       if ((this.tick + c.i) % 3 === 0 || c.gap === 99 && c.vc === 99) this.look(c, all);
       let g = c.q[0]; const K = c.K, spd = (g.cv ? Math.min(g.v, g.m === 2 ? 99 : 9) : g.e.spd / 3.6) * c.k; let v0 = Math.min(spd * (c.t > 2 ? .9 : 1), c.vc), gap = c.gap, gv = c.gv; c.gap -= Math.max(0, c.v - c.gv) * dt; let blk = false;
       // 정지선
-      if (!g.cv && g.a) { const d = g.s1 - c.s - K.f - .6; if (d > -1.2 && d < 90) { sigState(g.a, t, sg); let ok, amber = false; if (g.m === 1) { ok = sg.l === 2 || g.a.perm && sg.s === 2; amber = sg.l === 1; if (ok && sg.l !== 2 && d < 6) { this.r.at(g.a.e, g.dir > 0 ? g.a.e.len : 0, o); if (this.coming(c, o.x, o.z, all, 26, false)) ok = false; } } else if (g.m === 2) { ok = sg.s === 2; amber = sg.s === 1; } else { ok = sg.s === 2 || sg.s === 1; if (!ok && c.v < .3 && d < 2.5) c.wait += dt; if (!ok && c.wait > 1.2) { const n = g.nx; this.r.at(n.e, n.dir > 0 ? n.s0 : n.e.len - n.s0, o); ok = !this.coming(c, o.x, o.z, all, 14, true); } }
+      if (!g.cv && g.a) { const d = g.s1 - c.s - K.f - .6; if (d > -1.2 && d < 90) { sigState(g.a, t, sg); let ok, amber = false; if (g.m === 1) { ok = sg.l === 2 || g.a.perm && sg.s === 2; amber = sg.l === 1; if (ok && sg.l !== 2 && d < 6) { this.r.at(g.a.e, g.dir > 0 ? g.a.e.len : 0, o); if (this.coming(c, o.x, o.z, all, 26, false)) ok = false; } } else if (g.m === 2) { ok = sg.s === 2; amber = sg.s === 1; } else if (g.a.rs) { ok = sg.r === 2; amber = sg.r === 1; } else { ok = sg.s === 2 || sg.s === 1; if (!ok && c.v < .3 && d < 2.5) c.wait += dt; if (!ok && c.wait > 1.2) { const n = g.nx; this.r.at(n.e, n.dir > 0 ? n.s0 : n.e.len - n.s0, o); ok = !this.coming(c, o.x, o.z, all, 14, true); } }
         if (amber && c.v * c.v / 5.6 > d - .3) ok = true; if (!ok && d > -.8) { if (d < gap) { gap = Math.max(.1, d + 1.7); gv = 0; blk = true; } } } } else if (!g.cv && g.yield) { const d = g.s1 - c.s - K.f; if (d < 24) { v0 = Math.min(v0, 3 + Math.max(0, d) * .32); if (d < 5 && c.wait < 9) { const n = g.dir > 0 ? g.e.len : 0; this.r.at(g.e, n, o); if (this.coming(c, o.x, o.z, all, 12, true)) { c.wait += dt; if (d > -.5 && d < gap) { gap = Math.max(.1, d + 1.7); gv = 0; blk = true; } } } } }
       if (c.stuck > 6 && Math.hypot(c.x - P.x, c.z - P.z) > 70) { c.dead = true; this.hide(c); continue; } if (c.stuck > 14 && c.by && !c.by.me && !blk) { gap = 99; if (c.stuck > 16) c.stuck = 0; }
       // 앞차 따라가기 (IDM)

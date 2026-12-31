@@ -87,7 +87,10 @@ export class Car {
     sn = Math.sin(this.th); cs = Math.cos(this.th); let bad = null, bi = 0, surf = null;
     for (let i = 0; i < 4; i++) {
       const px = this.x + sn * AX[i] * 1.18 + cs * AY[i], pz = this.z - cs * AX[i] * 1.18 + sn * AY[i], s = R.surface(px, pz, this.gh[i], sn, -cs, this.pf);
-      if (s.ok) { const a = Math.abs(this.u); this.gh[i] = s.h + (a > 1 && !s.raised ? .0012 * Math.sin(px * 1.7 + pz * .9) + .0008 * Math.sin(px * 3.1 - pz * 3.7) : 0); if (!surf || s.road && !surf.road) surf = s; } else if (!bad || (s.rail && !bad.rail)) { bad = s; bi = i; }
+      if (s.ok) { const a = Math.abs(this.u);
+        // 높이가 조금 다른 고가 도로로 갈아탈 때는 그 차이를 몇 미터에 걸쳐 나눈다(이음매에서 덜컹이지 않게)
+        const go = this.go ||= [0, 0, 0, 0], hb = this.hb ||= [0, 0, 0, 0]; if (this.fresh) go[i] = 0; else if (s.road?.e?.hi > .06 && !s.raised) { const j = hb[i] - s.h; if (Math.abs(j) > .012 + a * dt * .2 && Math.abs(j) < .4) go[i] += j; } go[i] *= Math.exp(-a * dt / 4); hb[i] = s.h;
+        this.gh[i] = s.h + go[i] + (a > 1 && !s.raised ? .0012 * Math.sin(px * 1.7 + pz * .9) + .0008 * Math.sin(px * 3.1 - pz * 3.7) : 0); if (!surf || s.road && !surf.road) surf = s; } else if (!bad || (s.rail && !bad.rail)) { bad = s; bi = i; }
     }
     if (surf) this.surf = surf; if (this.fresh) { this.fresh = false; for (let i = 0; i < 4; i++) this.gf[i] = this.gh[i]; this.pitch = (this.gh[0] - this.gh[2]) / WB; this.y = (this.gh[0] + this.gh[2]) / 2 - this.pitch * .03; }
     if (bad) this.bump(bad, bi, sn, cs);

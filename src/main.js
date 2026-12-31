@@ -28,9 +28,10 @@ const OPT = [
   ['quality', '화질', [['auto', '자동'], ['low', '낮음'], ['mid', '보통'], ['high', '높음']]],
   ['mirror', '거울 화질', [[128, '낮음'], [256, '보통'], [384, '높음']]],
   ['sound', '소리', [[1, '켜기'], [0, '끄기']]],
+  ['turnlook', '회전할 때 시점', [[1, '따라 돌기'], [0, '고정']]],
   ['fps', '프레임 표시', [[1, '켜기'], [0, '끄기']]],
 ];
-const S = { time: 'dusk', traffic: 16, view: 'cockpit', color: COLORS[0], rules: 1, damage: 0, touch: 'auto', pedal: 'slide', quality: 'auto', mirror: 256, sound: 1, fps: 0, spot: 0, res: .95 };
+const S = { time: 'dusk', traffic: 16, view: 'cockpit', color: COLORS[0], rules: 1, damage: 0, touch: 'auto', pedal: 'slide', quality: 'auto', mirror: 256, sound: 1, turnlook: 0, fps: 0, spot: 0, res: .95 };
 try { const o = JSON.parse(localStorage.getItem('busan-drive') || '{}'); for (const k in S) if (k in o) S[k] = o[k]; } catch { }
 const save = () => { try { localStorage.setItem('busan-drive', JSON.stringify(S)); } catch { } };
 
@@ -117,7 +118,9 @@ function input(dt) {
   const d = (has('rt') ? 1 : 0) - (has('lt') ? 1 : 0);
   if (tw.id !== null) { inp.steer = tw.ang / WHEEL_TURNS; } else {
     // 빠를수록 적게 꺾고, 손을 놓으면 구르는 동안에만 저절로 풀린다. 꺾는 속도도 한 번에 붙지 않는다
-    const lim = Math.min(1, (Math.atan(2.7 * 5 / Math.max(1, s * s)) + Math.min(.02, s * .001)) / .6), t = d * lim, back = d === 0 || d * inp.steer < 0, rate = back ? (d ? .95 : Math.min(.85, s * .11)) : .22 + lim * .55, e = t - inp.steer, want = Math.max(-rate, Math.min(rate, e * 6)); inp.sv = mv(inp.sv || 0, want, dt * (rate * 7 + .6)); inp.steer = Math.max(-1, Math.min(1, inp.steer + inp.sv * dt)); tw.ang = inp.steer * WHEEL_TURNS; }
+    // 처음 조작감(빠름)과 물리에 맞춘 조작감(느림)의 가운데 값
+    const l0 = 1 / (1 + Math.pow(s / 10, 1.7)), l1 = Math.min(1, (Math.atan(2.7 * 5 / Math.max(1, s * s)) + Math.min(.02, s * .001)) / .6), lim = (Math.max(.045, l0) + l1) / 2, t = d * lim, back = d === 0 || d * inp.steer < 0;
+    const r0 = back ? Math.max(1.1, Math.abs(inp.steer) * 3) * (s < .5 && !d ? .25 : 1) : .35 + l0 * .95, r1 = back ? (d ? .95 : Math.min(.85, s * .11)) : .22 + l1 * .55, rate = (r0 + r1) / 2, e = t - inp.steer, want = Math.max(-rate, Math.min(rate, e * 10)); inp.sv = mv(inp.sv || 0, want, dt * (rate * 14 + 1.2)); inp.steer = Math.max(-1, Math.min(1, inp.steer + inp.sv * dt)); tw.ang = inp.steer * WHEEL_TURNS; }
   st.horn = has('horn') || (st.horn && touching); st.lookT = has('ll') ? 1.05 : has('lr') ? -1.05 : 0;
   if (st.mir >= 0) { const m = cock.mirrors[st.mir]; m.dy = Math.max(-.5, Math.min(.5, m.dy + ((has('mj') ? 1 : 0) - (has('ml') ? 1 : 0)) * dt * .25)); m.dp = Math.max(-.3, Math.min(.3, m.dp + ((has('mi') ? 1 : 0) - (has('mk') ? 1 : 0)) * dt * .2)); }
 }
@@ -130,8 +133,8 @@ function rules(dt) {
   const c = n.dx * hx + n.dz * hz, dir = c >= 0 ? 1 : -1; let cur = null; for (const a of e.sig) if (a.dir === dir && Math.abs(c) > .7) { const rem = (dir > 0 ? e.len - n.s : n.s) - a.off - 2.2; cur = { a, rem }; }
   if (Math.abs(car.v) < .8) st.halt = time; st.next = cur && cur.rem > -2 && cur.rem < 150 ? cur : null;
   // 정지선을 넘을 때의 신호를 기억했다가, 어느 쪽으로 도는지 보고 위반을 가린다
-  if (cur && prevSig && prevSig.a === cur.a && prevSig.rem > 0 && cur.rem <= 0 && car.v > .5) { const q = sigState(cur.a, time, {}); st.cross = { a: cur.a, s: q.s, l: q.l, th: car.th, d: car.odo, halt: time - (st.halt ?? -9) < 6 }; } prevSig = cur;
-  if (st.cross) { const k = st.cross; let t = car.th - k.th; t = Math.atan2(Math.sin(t), Math.cos(t)); const go = car.odo - k.d; let bad = ''; if (t > .6) { if (!k.s && k.l !== 2 && !k.halt) bad = '빨간불 우회전은 멈췄다가 가야 해요'; st.cross = null; } else if (t < -.6) { if (!(k.l || k.a.perm && k.s)) bad = k.s ? '좌회전 신호가 아니에요' : '신호 위반'; st.cross = null; } else if (go > 24) { if (!k.s && (k.a.mv & 2)) bad = '신호 위반'; st.cross = null; } if (bad) penalty(10, bad); }
+  if (cur && prevSig && prevSig.a === cur.a && prevSig.rem > 0 && cur.rem <= 0 && car.v > .5) { const q = sigState(cur.a, time, {}); st.cross = { a: cur.a, s: q.s, l: q.l, r: q.r, th: car.th, d: car.odo, halt: time - (st.halt ?? -9) < 6 }; } prevSig = cur;
+  if (st.cross) { const k = st.cross; let t = car.th - k.th; t = Math.atan2(Math.sin(t), Math.cos(t)); const go = car.odo - k.d; let bad = ''; if (t > .6) { if (k.a.rs) { if (!k.r) bad = '우회전 신호 위반'; } else if (!k.s && k.l !== 2 && !k.halt) bad = '빨간불 우회전은 멈췄다가 가야 해요'; st.cross = null; } else if (t < -.6) { if (!(k.l || k.a.perm && k.s)) bad = k.s ? '좌회전 신호가 아니에요' : '신호 위반'; st.cross = null; } else if (go > 24) { if (!k.s && (k.a.mv & 2)) bad = '신호 위반'; st.cross = null; } if (bad) penalty(10, bad); }
   if (e.dir && Math.abs(car.v) > 4 && c * Math.sign(car.v) < -.7 && Math.abs(n.lat) < e.w / 2) { st.wrong = (st.wrong || 0) + dt; if (st.wrong > 2.5) { st.wrong = -8; penalty(10, '역주행이에요'); } } else if (st.wrong > 0) st.wrong = 0;
 }
 function guide() {
@@ -143,7 +146,7 @@ const eye = new THREE.Vector3(), tmp = new THREE.Vector3(), chase = { x: 0, y: 0
 function camera(dt) {
   if (!drag) { st.lk = (st.lk ?? 0) + (st.lookT - (st.lk ?? 0)) * Math.min(1, dt * 9); if (Math.abs(car.v) > 3) { st.look *= 1 - Math.min(1, dt * 1.5); st.pitch *= 1 - Math.min(1, dt * 1.5); } }
   // 운전자는 도는 쪽을 먼저 본다. 가속·회전하면 머리도 조금 밀린다
-  const tl = S.view === 'cockpit' && car.u > .5 ? -Math.sign(car.steer) * Math.min(.42, Math.max(0, Math.abs(car.steer) - .12) * .75) : 0; st.auto = (st.auto || 0) + (tl - (st.auto || 0)) * Math.min(1, dt * 2.2); const hl = Math.max(-5, Math.min(5, car.lat)), ha = Math.max(-7, Math.min(4, car.ax)), hk = Math.min(1, dt * 5); st.hx = (st.hx || 0) + (-hl * .007 - (st.hx || 0)) * hk; st.hz = (st.hz || 0) + (ha * .009 - (st.hz || 0)) * hk;
+  const tl = S.turnlook && S.view === 'cockpit' && car.u > .5 ? -Math.sign(car.steer) * Math.min(.42, Math.max(0, Math.abs(car.steer) - .12) * .75) : 0; st.auto = (st.auto || 0) + (tl - (st.auto || 0)) * Math.min(1, dt * 2.2); const hl = Math.max(-5, Math.min(5, car.lat)), ha = Math.max(-7, Math.min(4, car.ax)), hk = Math.min(1, dt * 5); st.hx = (st.hx || 0) + (-hl * .007 - (st.hx || 0)) * hk; st.hz = (st.hz || 0) + (ha * .009 - (st.hz || 0)) * hk;
   const lk = st.look + (st.lk || 0) + st.auto;
   if (S.view === 'chase') {
     let d = car.th - chase.th; d = Math.atan2(Math.sin(d), Math.cos(d)); chase.th += chase.on ? d * Math.min(1, dt * 3.2) : d; chase.on = true; const a = chase.th - lk * 1.2, R = 6.4 + Math.abs(car.v) * .035, h = 2.5 - st.pitch * 5; cam.position.set(car.x - Math.sin(a) * R, Math.max(car.y + h, .5), car.z + Math.cos(a) * R); cam.lookAt(car.x + Math.sin(a) * 2, car.y + 1.15, car.z - Math.cos(a) * 2); cam.updateMatrixWorld(); return;

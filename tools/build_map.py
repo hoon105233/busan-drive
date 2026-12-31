@@ -353,6 +353,7 @@ for ns in cl.values():
     if not(near or(sec and cross and len(full)>=3)): continue
     if not any(ax) or all(ax): continue
     sid=len(sigs); ap=[]
+    RSIG=sid%2==0 and sum(l[3]['cls']=='secondary' and not l[3]['link'] for l in legs)>=4 # 큰길끼리 만나는 일부 교차로만 우회전 전용 차로와 우회전 신호등
     for l,a in zip(legs,ax):
         j,at_b,ang,e=l
         others=[m[3]['w'] for m,b in zip(legs,ax) if b!=a]
@@ -377,7 +378,7 @@ for ns in cl.values():
             elif mv&2:
                 for q in range(nl): ln_[q]=2
                 if mv&1: ln_[0]=1 if bay or nl>=3 else 3
-                if mv&4: ln_[-1]|=4
+                if mv&4: ln_[-1]=4 if nl>=3 and e['cls']=='secondary' and RSIG else ln_[-1]|4
             elif mv==5:
                 for q in range(nl): ln_[q]=1 if q<(nl+1)//2 else 4
             else: ln_=[mv]*nl
@@ -595,7 +596,26 @@ def offs(p,o):
             k=1/max(.5,(d1[0]*dx+d1[1]*dz)/l1/l)
         r.append((p[i][0]-dz/l*o*k,p[i][1]+dx/l*o*k))   # +o = right side of travel (x east,z south)
     return r
+CUT=None # 이 안에는 차선을 그리지 않는다(교차로 안쪽, 갈라지는 길이 겹치는 곳)
 def strip(p,o,w,c,a=0,b=0,ys=None,ex=(),us=1):
+    """p polyline, trimmed a from start,b from end"""
+    if CUT is None or ys is not None: return strip_(p,o,w,c,a,b,ys,ex,us)
+    ln=LineString(p);L_=ln.length
+    if L_-a-b<2: return
+    ds=np.unique(np.r_[np.arange(a,L_-b,1.0),L_-b]);q=[ln.interpolate(x).coords[0] for x in ds];q0=[ln.interpolate(max(0,x-.3)).coords[0] for x in ds];q1=[ln.interpolate(min(L_,x+.3)).coords[0] for x in ds]
+    P=[]
+    for x,m,s,t in zip(ds,q,q0,q1):
+        l=math.dist(s,t) or 1;v=o(x) if callable(o) else o;P.append((m[0]-(t[1]-s[1])/l*v,m[1]+(t[0]-s[0])/l*v))
+    ok=~shapely.contains_xy(CUT,[u[0] for u in P],[u[1] for u in P])
+    if ok.all(): return strip_(p,o,w,c,a,b,ys,ex,us)
+    i=0
+    while i<len(ds):
+        if not ok[i]: i+=1;continue
+        j=i
+        while j+1<len(ds) and ok[j+1]: j+=1
+        if ds[j]-ds[i]>4: strip_(p,o,w,c,float(ds[i]),float(L_-ds[j]),ys,ex,us)
+        i=j+1
+def strip_(p,o,w,c,a=0,b=0,ys=None,ex=(),us=1):
     """p polyline, trimmed a from start,b from end"""
     ln=LineString(p);L_=ln.length
     if L_-a-b<2: return
@@ -654,15 +674,41 @@ def trim(e,n):
         if s>.35: best=max(best,f['w']/2/s+1)
         elif math.cos(a1-a0)>0: best=max(best,min(25,(f['w']+e['w'])/2/max(s,.12)*.6))
     return min(best,30)
-for e in edges:
+# 신호 교차로 안쪽: 정지선 끝점들을 감싼 다각형
+JZ=[]
+for s_,legs_ in enumerate(SL):
+    P=[]
+    for j,at_b,an in legs_:
+        e=edges[j];fo=next((o2 for b2,o2 in e.get('xw',[]) if b2==at_b),None)
+        if fo is None: continue
+        q=e['L'].length-fo if at_b else fo;a=e['L'].interpolate(max(0,q-.5)).coords[0];b=e['L'].interpolate(min(e['L'].length,q+.5)).coords[0];l=math.dist(a,b) or 1;h=e['w']/2+BH*bayv(e,q);m=((a[0]+b[0])/2,(a[1]+b[1])/2)
+        P+=[(m[0]-(b[1]-a[1])/l*h*s,m[1]+(b[0]-a[0])/l*h*s) for s in(-1,1)]
+    JZ.append(shapely.MultiPoint(P).convex_hull.buffer(-.4) if len(P)>5 else Polygon())
+JT=STRtree(JZ);PR={'trunk':0,'secondary':1,'tertiary':2}
+def cuts(i):
+    """(가운데선·차로선용, 가장자리선용) 지우는 곳"""
+    e=edges[i];z=[JZ[k] for k in JT.query(e['L']) if not JZ[k].is_empty];lo=[];hi=[]
+    for n in(e['a'],e['b']):
+        ns={n}|{m for j in A[n] if edges[j]['L'].length<30 for m in(edges[j]['a'],edges[j]['b'])}
+        near=Point(npos[n]).buffer(75)
+        for j in {j for m in ns for j in A[m]}:
+            f=edges[j]
+            if j==i or f['cls'] not in MAIN or f['hi']>.06: continue
+            g=f['L'].buffer(f['w']/2-.45,cap_style='flat').intersection(near);hi.append(g)
+            pk=lambda x,k:(x['link'],PR.get(x['cls'],3),-x['w'],k)
+            if pk(f,j)<pk(e,i): lo.append(g)
+    u=lambda q:(lambda v:(shapely.prepare(v),v)[1] if not v.is_empty else None)(unary_union(q)) if q else None
+    return u(z+lo),u(z+hi)
+for i_,e in enumerate(edges):
     if e['cls'] not in MAIN: continue
+    C1,C2=cuts(i_) if e['hi']<=.06 else (None,None);CUT=C1
     ta,tb=trim(e,e['a']),trim(e,e['b']); ys=e['y'] if e['hi']>.06 else None; w=e['w'];n=e['n']
     lw=(w-(.8 if e['dir'] else 1.2))/(n if e['dir'] else 2*n); e['lw']=lw
     if e['link']:
-        strip(e['pts'],-w/2+.35,.13,6,ta,tb,ys);strip(e['pts'],w/2-.35,.13,6,ta,tb,ys);continue
+        CUT=C2;strip(e['pts'],-w/2+.35,.13,6,ta,tb,ys);strip(e['pts'],w/2-.35,.13,6,ta,tb,ys);continue
     lm=e.get('lm',[])
     if e['dir']:
-        strip(e['pts'],-w/2+.3,.16,7,ta,tb,ys);strip(e['pts'],w/2-.3,.15,6 if e['cls']=='trunk' else 7,ta,tb,ys)
+        CUT=C2;strip(e['pts'],-w/2+.3,.16,7,ta,tb,ys);strip(e['pts'],w/2-.3,.15,6 if e['cls']=='trunk' else 7,ta,tb,ys);CUT=C1
         so=min([25+o for b_,o,_,_ in lm if b_]+[0 if not lm else 99]) if lm and ys is None else tb
         so=max(so,tb) if lm and ys is None else tb
         for k in range(1,n):
@@ -672,7 +718,7 @@ for e in edges:
         ex=dens(e) if e['bay'] else ();cv=(lambda d:bays(e,d)) if e['bay'] else (lambda d:0);wv=(lambda d:BH*bayv(e,d)) if e['bay'] else (lambda d:0);V=bool(e['bay'])
         for s in(-.17,.17): strip(e['pts'],(lambda d,s=s:cv(d)+s) if V else s,.15,7,ta,tb,ys,ex)
         for s in(-1,1):
-            strip(e['pts'],(lambda d,s=s:s*(w/2-.3+wv(d))) if V else s*(w/2-.3),.15,7,ta,tb,ys,ex)
+            CUT=C2;strip(e['pts'],(lambda d,s=s:s*(w/2-.3+wv(d))) if V else s*(w/2-.3),.15,7,ta,tb,ys,ex);CUT=C1
             inc=[o for b_,o,_,_ in lm if b_==(s>0)];so=(25+inc[0]) if inc and ys is None and e['L'].length>70 else 0
             for k in range(1,n):
                 f_=(lambda d,s=s,k=k:s*(.2+k*lw+wv(d))) if V else s*(.2+k*lw)
@@ -706,8 +752,19 @@ for e in edges:
                     d_=e['L'].length-d0 if at_b else d0;k=q-bay;o=(-w/2+.4+(k+.5)*lw) if e['dir'] else .2+(k+.5)*lw+BH*bayv(e,d_);arrow(e,at_b,d_,o,8)
 for e in edges:
     if 'lw' not in e: e['lw']=e['w']/2 if e['dir']==0 else e['w']
-# 좌회전 유도선
-ng=0
+CUT=None
+# 좌회전 유도선: 차가 도는 길과 같은 식(직선-곡선-직선)으로 그리고, 횡단보도 위에는 그리지 않는다
+def gpath(p0,d0,p1,d1):
+    X=d0[0]*d1[1]-d0[1]*d1[0];x,z=p1[0]-p0[0],p1[1]-p0[1];A_=(x*d1[1]-z*d1[0])/(X or 1);B_=-(x*d0[1]-z*d0[0])/(X or 1);T=[]
+    ok=abs(X)>.3 and A_>1.5 and B_>1.5;q0,q1=p0,p1
+    if ok:
+        c=min(A_,B_,30*math.tan(math.atan2(abs(X),d0[0]*d1[0]+d0[1]*d1[1])/2));q0=(p0[0]+d0[0]*(A_-c),p0[1]+d0[1]*(A_-c));q1=(p1[0]-d1[0]*(B_-c),p1[1]-d1[1]*(B_-c));k=c*.57
+        if A_-c>.5: T.append(p0)
+    else: k=math.dist(p0,p1)*.39
+    for t in np.linspace(0,1,17): c_=((1-t)**3,3*t*(1-t)**2,3*t*t*(1-t),t**3);T.append(tuple(c_[0]*q0[i]+c_[1]*(q0[i]+d0[i]*k)+c_[2]*(q1[i]-d1[i]*k)+c_[3]*q1[i] for i in(0,1)))
+    if ok and B_-c>.5: T.append(p1)
+    return T
+ng=nc_=0;GD=C.defaultdict(list)
 for sid,(cx,cz,ap) in enumerate(sigs):
     for j,at_b,ph,off,mv,lm_,bay in ap:
         e=edges[j]
@@ -723,12 +780,25 @@ for sid,(cx,cz,ap) in enumerate(sigs):
             ux,uz=(c2[0]-c[0])/l,(c2[1]-c[1])/l;o2=-f['w']/2+.4+f['lw']/2 if f['dir'] else .2+f['lw']/2+BH*bayv(f,q_);sc=abs(t+math.pi/2)
             if best is None or sc<best[0]: best=(sc,(c[0]-uz*o2,c[1]+ux*o2),(ux,uz))
         if not best: continue
-        _,p1,u=best;l=math.dist(p0,p1)*.52
-        P_=[]
-        for t in np.linspace(0,1,15): c=((1-t)**3,3*t*(1-t)**2,3*t*t*(1-t),t**3);P_.append(tuple(c[0]*p0[i]+c[1]*(p0[i]+(dx,dz)[i]*l)+c[2]*(p1[i]-u[i]*l)+c[3]*p1[i] for i in(0,1)))
-        if any(edges[l[0]]['cls']=='secondary' for l in SL[sid]) and l>14: strip(P_,0,.5,20+ph%2,1.2,1,None)
-        strip(P_,1.5,.15,8,1.5,1,None,(),4)
-        ng+=1
+        _,p1,u=best;GD[sid].append((LineString(gpath(p0,(dx,dz),p1,u)),ph));ng+=1
+for sid,gs in GD.items():
+    Z=[]
+    for j,at_b,an in SL[sid]:
+        e=edges[j]
+        for b2,o2 in e.get('xw',[]):
+            if b2!=at_b: continue
+            a_,b_=(e['L'].length-o2-.3,e['L'].length-max(.5,o2-6.7)) if at_b else (max(.5,o2-6.7),o2+.3);Z.append(shapely.ops.substring(e['L'],max(0,a_),b_).buffer(e['w']/2+BH,cap_style='flat'))
+    Z=unary_union(Z);col=[]
+    big=any(edges[l[0]]['cls']=='secondary' for l in SL[sid])
+    for g,ph in sorted(gs,key=lambda t:-t[0].length):
+        parts=[q for q in shapely.get_parts(g.difference(Z)) if q.length>3]
+        if len(parts)!=1: continue # 다른 횡단보도를 가로지르면 길이 헷갈리므로 그리지 않는다
+        # 색깔 유도선은 넓은 교차로에서 서로 겹치지 않는 두 방향까지만
+        if big and sum(q.length for q in parts)>20 and len(col)<2 and not any(g.crosses(h) for h in col):
+            col.append(g);nc_+=1
+            for q in parts: strip(list(q.coords),0,.5,20+len(col)%2,0,0,None)
+        for q in parts: strip(list(q.coords),1.5,.15,8,.3,.3,None,(),4)
+log('colour guides',nc_)
 log('left guides',ng)
 RZ=raised()
 for p,q in WALLS: add(key((p[0]+q[0])/2,(p[1]+q[1])/2),[(*p,0),(*q,0)],[],17);k_=tiles[key((p[0]+q[0])/2,(p[1]+q[1])/2)];n_=len(k_[0]);add(key((p[0]+q[0])/2,(p[1]+q[1])/2),[(*p,0),(*q,0)],[-2,-1,0,0,-1,1],18)
@@ -803,11 +873,18 @@ hh=np.array([hAt(x,z) for x,z in zip(mx.ravel(),mz.ravel())]).reshape(mh,mw);M[h
 gsurf=unary_union([road,side,sideM]).buffer(1.5);M[inside(gsurf)]=0
 M[0,:]=M[-1,:]=1;M[:,0]=M[:,-1]=1
 log('mask blocked',M.mean())
-im=Image.new('1',(int(X1-X0)+1,int(Z1-Z0)+1),0);dr=ImageDraw.Draw(im)
-for p in sorted((p for p in getattr(RZ,'geoms',[RZ]) if p.geom_type=='Polygon'),key=lambda p:-Polygon(p.exterior).area):
-    dr.polygon([(x-X0-.5,z-Z0-.5) for x,z in p.exterior.coords],fill=1)
-    for h in p.interiors: dr.polygon([(x-X0-.5,z-Z0-.5) for x,z in h.coords],fill=0)
-RM=np.packbits(np.asarray(im));RD=im.size;log('raised mask',RD,RM.size)
+# 칸 가운데가 보도 안쪽 0.4 m에 들 때만 턱으로 본다(차로 쪽으로 번지지 않게)
+RZ_=RZ.buffer(-.4);nx_r,nz_r=int(X1-X0)+1,int(Z1-Z0)+1;RA=np.zeros((nz_r,nx_r),bool)
+for p in getattr(RZ_,'geoms',[RZ_]):
+    if p.geom_type!='Polygon' or p.is_empty: continue
+    for q in shapely.get_parts(shapely.make_valid(p)):
+        a,b_,c,d_=q.bounds;i0,i1=max(0,int(a-X0-.5)),min(nx_r-1,int(c-X0+.5));j0,j1=max(0,int(b_-Z0-.5)),min(nz_r-1,int(d_-Z0+.5))
+        for ja in range(j0,j1+1,200):
+            for ia in range(i0,i1+1,200):
+                gx_,gz_=np.meshgrid(np.arange(ia,min(i1,ia+199)+1),np.arange(ja,min(j1,ja+199)+1));sub=q.intersection(box(X0+ia-1,Z0+ja-1,X0+ia+202,Z0+ja+202)) if i1-i0>200 or j1-j0>200 else q
+                if sub.is_empty: continue
+                shapely.prepare(sub);RA[gz_,gx_]|=shapely.contains_xy(sub,X0+gx_+.5,Z0+gz_+.5)
+RM=np.packbits(RA,axis=1);RD=(nx_r,nz_r);log('raised mask',RD,RM.size)
 # ---------- trees & lamps
 trees=[];lamps=[];bu=STRtree([b[4] for b in B]);shapely.prepare(road);rng=np.random.default_rng(1)
 def blockd(q): return any(B[k][4].distance(q)<2 for k in bu.query(q.buffer(2)))
