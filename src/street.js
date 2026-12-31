@@ -112,7 +112,7 @@ export function buildStreet(D, roads, scene, W, clear) {
       if (P.on && (Math.abs(P.x - cx) > 170 || Math.abs(P.z - cz) > 170)) P.on = false;
       if (!P.on && cand.length) { const e = cand[Math.random() * cand.length | 0]; Object.assign(P, { e, s: 6 + Math.random() * (e.len - 12), d: Math.random() < .5 ? 1 : -1, sd: Math.random() < .5 ? 1 : -1, w: 1.35 + Math.random() * 1.1, v: 1 + Math.random() * .5, on: true, f: Math.random() * 6, sc: .92 + Math.random() * .14 }); step(P, 0); const d = Math.hypot(P.x - cx, P.z - cz); if (d > 165 || d < 25 && W._pi || !clear(P.x, P.z)) P.on = false; }
       if (!P.on) { m.makeScale(0, 0, 0); PP.setMatrixAt(P.i, m); continue; }
-      const d = Math.hypot(P.x - cx, P.z - cz), stop = d < 3.2; if (!stop) { step(P, dt); P.f += dt * P.v * 4.6; } // 차가 바로 옆에 오면 멈춰 선다
+      const d = Math.hypot(P.x - cx, P.z - cz), stop = d < 3.2; if (!stop) { step(P, dt); P.f += dt * P.v * 4.6; if ((P.ck = (P.ck || 0) + dt) > .5) { P.ck = 0; if (!clear(P.x, P.z)) { P.s -= P.v * P.d * .7; P.d *= -1; if ((P.tn = (P.tn || 0) + 1) > 3) { P.on = d < 60; P.tn = 0; } } } } // 차가 바로 옆에 오면 멈춰 선다
       ph.setXY(P.i, P.f, stop ? 0 : .55); m.compose(p.set(P.x, .14, P.z), q.setFromAxisAngle(up, P.th), s.set(P.sc, P.sc, P.sc)); PP.setMatrixAt(P.i, m);
     }
     s.set(1, 1, 1); W._pi = true; PP.instanceMatrix.needsUpdate = true; ph.needsUpdate = true;

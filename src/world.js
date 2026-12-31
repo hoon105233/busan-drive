@@ -219,7 +219,7 @@ function buildBuildings(D, scene, W) {
      if(ty>3.5&&ty<4.5) e+=vec3(.3,.5,1.)*uNight;
      if(ty>14.5){ vec2 q=floor(vA.xy/2.); float t=floor(uTime*1.5); vec3 l=.5+.5*cos(6.28*(vec3(0.,.33,.67)+dot(q,vec2(.013,.021))+t*.03+h2(q)*.12)); e+=l*(.12+uNight*.9); }
      o+=c*uNight*vec3(.2,.14,.08)*(1.-smoothstep(0.,9.,vW.y))*step(ty,7.);
-     gl_FragColor=vec4(fogit(o*(1.-uNight*.25*step(ty,5.5))+e,vW),1.); }`, { side: THREE.DoubleSide });
+     gl_FragColor=vec4(fogit(o*(1.-uNight*.25*step(ty,5.5))+e,vW),1.); }`); // 뒷면은 그리지 않는다(크롬북에서 크게 빨라짐)
   { const nw = new Uint8Array(tot); for (let i = 0; i < v; i++) nw[i] = Math.max(0, N[i * 4 + 3]) * 2; at.nw = new THREE.BufferAttribute(nw, 1, true); }
   I.forEach((ix, k) => { const g = new THREE.BufferGeometry(); for (const q in at) g.setAttribute(q, at[q]); g.setIndex(new THREE.BufferAttribute(new Uint32Array(ix), 1)); const cs = addChunks(scene, g, m, k ? 350 : 700, k ? 750 : 0); W.chunks.push(...cs); cs.forEach((c) => addShadow(scene, W, c, k ? 300 : 450)); });
 }
