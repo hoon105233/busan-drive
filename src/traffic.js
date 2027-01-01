@@ -35,7 +35,7 @@ export class Traffic {
     const cm = carMat(DS); this.body = mk(body, cm); this.glass = mk(glass, cm); this.low = mk(simpleCar(), carMat()); this.head = mk(L.head, glowMat()); this.tail = mk(L.tail, glowMat()); this.sh = mk(new THREE.PlaneGeometry(2.6, 5.2).rotateX(-Math.PI / 2).translate(0, .04, 0), SHADOW);
     this.wh = mk(wheel(new Boxes(), 0, 0, 0, 10).geo(), objMat(), MAX * 4); this.trk = mk(truck(), carMat(), 14); this.bus = mk(bus(), carMat(), 12); this.crg = mk(cargo(), carMat(), 14); this.cap = mk(new Boxes().box(0, 1.55, .25, .3, .16, .62, '#ffd76a').geo(), glowMat(), 20);
     const bk = new Boxes(); bk.box(0, 0, 0, .2, .15, .12, '#ffa21f'); this.bl = mk(bk.geo(), glowMat(), MAX * 2);
-    this.main = roads.edges.filter((e) => e.cls < 3 && e.len > 40 && !e.link); this.o = {}; this.c = new THREE.Color(); this.e = new THREE.Euler(0, 0, 0, 'YXZ'); this.pt = Array.from({ length: 15 }, () => ({})); this.sg = {};
+this.o = {}; this.c = new THREE.Color(); this.e = new THREE.Euler(0, 0, 0, 'YXZ'); this.pt = Array.from({ length: 15 }, () => ({})); this.sg = {};
     this.zero = new THREE.Matrix4().makeScale(0, 0, 0); this.m = new THREE.Matrix4(); this.m2 = new THREE.Matrix4(); this.m3 = new THREE.Matrix4(); this.v = new THREE.Vector3();
   }
   setCount(n) {
@@ -84,12 +84,12 @@ export class Traffic {
   ahead(c, d, o) { let i = 0, s = c.s + d; const q = c.q; while (i < q.length - 1 && s > q[i].s1) { s -= q[i].s1; i++; s += q[i].s0; } const g = q[i]; return this.pose(g, Math.min(s, g.s1), i ? (g.cv ? 0 : this.laneAt(g, s)) : c.lat, o); }
   /** 플레이어 근처 큰길을 길이에 맞춰 고른다 */
   pick(px, pz) {
-    const N = this.near; if (!N.length || Math.hypot(px - this.nx, pz - this.nz) > 60) { N.length = 0; this.nx = px; this.nz = pz; let L = 0; const o = this.o; for (const e of this.main) { let ok = false; for (const f of [.05, .5, .95]) { this.r.at(e, e.len * f, o); if (Math.hypot(o.x - px, o.z - pz) < 430) ok = true; } if (ok) { L += e.len * (e.lanes + (e.dir ? 0 : e.lanes)) * (e.cls === 2 ? .8 : 1); N.push([e, L]); } } this.nl = L; }
-    if (!N.length) return this.main[0]; const q = Math.random() * this.nl; let a = 0, b = N.length - 1; while (a < b) { const m = a + b >> 1; if (N[m][1] < q) a = m + 1; else b = m; } return N[a][0];
+    const N = this.near; if (!N.length || Math.hypot(px - this.nx, pz - this.nz) > 60) { N.length = 0; this.nx = px; this.nz = pz; let L = 0; const o = this.o; for (const e of this.r.around(px, pz, 430)) { if (e.cls > 2 || e.link || e.len <= 40) continue; let ok = false; for (const f of [.05, .5, .95]) { this.r.at(e, e.len * f, o); if (Math.hypot(o.x - px, o.z - pz) < 430) ok = true; } if (ok) { L += e.len * (e.lanes + (e.dir ? 0 : e.lanes)) * (e.cls === 2 ? .8 : 1); N.push([e, L]); } } this.nl = L; }
+    if (!N.length) return null; const q = Math.random() * this.nl; let a = 0, b = N.length - 1; while (a < b) { const m = a + b >> 1; if (N[m][1] < q) a = m + 1; else b = m; } return N[a][0];
   }
   spawn(c, px, pz, far, hx, hz) {
     const o = this.o; for (let t = 0; t < 12; t++) {
-      const e = this.pick(px, pz), s = 5 + Math.random() * (e.len - 10), dir = e.dir || (Math.random() < .5 ? 1 : -1); this.r.at(e, s, o); const d = Math.hypot(o.x - px, o.z - pz);
+      const e = this.pick(px, pz); if (!e) break; const s = 5 + Math.random() * (e.len - 10), dir = e.dir || (Math.random() < .5 ? 1 : -1); this.r.at(e, s, o); const d = Math.hypot(o.x - px, o.z - pz);
       if (d > 400 || d < (far ? 150 : 26)) continue; if (far && d < 290 && ((o.x - px) * hx + (o.z - pz) * hz) / d > .4) continue; if (c.t === 4 && e.cls > 1) continue;
       const g = { e, dir, s0: 0, lane: c.t === 4 ? e.lanes - 1 : Math.random() * e.lanes | 0 }, ss = dir > 0 ? s : e.len - s; this.choose(g, c.t === 4); if (ss > g.s1 - 8) continue;
       Object.assign(c, { q: [g], s: ss, v: e.spd / 3.6 * .75, a: 0, stuck: 0, go: 0, wait: 0, k: .86 + Math.random() * .2, T: 1.05 + Math.random() * .6, sg: 0, sgT: 0, sw: 2.2 + Math.random() * 1.2, spin: 0, st: 0, p: 0, pp: 0, ro: 0, gp: 0, gap: 99, gv: 0, vc: 99, bk: 0 }); c.lat = this.laneAt(g, ss); this.extend(c);

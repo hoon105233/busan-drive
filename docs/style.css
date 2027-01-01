@@ -58,6 +58,7 @@ dt{color:var(--gold)}dd{margin:0}
 @media (min-width:821px) and (min-aspect-ratio:3/2){#hud.cock #map{display:none}#hud.cock ~ #touch #tb2{top:16px!important}}
 #toast{position:absolute;top:24%;left:50%;transform:translateX(-50%);font:400 24px/1.3 DoHyeonS,sans-serif;background:rgba(10,15,42,.86);padding:10px 22px;border-radius:6px;opacity:0;transition:opacity .25s;text-align:center;max-width:86vw}
 #toast.on{opacity:1}#toast.bad{box-shadow:inset 0 -3px 0 #ff4b36}
+#wait{position:absolute;inset:auto 0 auto 0;top:38%;margin:auto;width:min(320px,80vw);padding:16px 20px;border-radius:8px;background:rgba(10,15,42,.9);text-align:center;z-index:3}#wait[hidden]{display:none}#wait b{display:block;font:400 20px/1.3 DoHyeonS,sans-serif;margin-bottom:10px}#wait span{display:block;height:5px;background:#2b3874;border-radius:3px;overflow:hidden}#wait i{display:block;height:100%;width:0;background:#ff7a1a}
 #guide{position:absolute;left:50%;top:104px;transform:translateX(-50%);font:400 22px/1.4 DoHyeonS,sans-serif;background:rgba(10,15,42,.86);padding:10px 20px;border-radius:6px;box-shadow:inset 0 -3px 0 var(--hot);white-space:nowrap}
 #guide:empty{display:none}
 #fps{position:absolute;left:18px;top:180px;font-size:13px;color:#cfd8ff}

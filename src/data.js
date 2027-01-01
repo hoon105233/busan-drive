@@ -1,11 +1,12 @@
 const T = { u2: Uint16Array, i2: Int16Array, u1: Uint8Array, f4: Float32Array, u4: Uint32Array, i4: Int32Array };
+/** gzip 묶음 파일 하나를 읽는다 */
 export async function loadData(url, onProgress) {
   const res = await fetch(url);
   if (!res.ok) throw new Error('맵 파일을 받지 못했어요 (' + res.status + ')');
-  const total = +res.headers.get('content-length') || 1.7e6;
+  const total = +res.headers.get('content-length') || 3e6;
   const parts = []; let n = 0;
   const rd = res.body.getReader();
-  for (;;) { const { done, value } = await rd.read(); if (done) break; parts.push(value); n += value.length; onProgress(Math.min(1, n / total)); }
+  for (;;) { const { done, value } = await rd.read(); if (done) break; parts.push(value); n += value.length; onProgress?.(Math.min(1, n / total)); }
   let blob = new Blob(parts);
   const head = new Uint8Array(await blob.slice(0, 2).arrayBuffer());
   let buf;
@@ -19,27 +20,37 @@ export async function loadData(url, onProgress) {
   return D;
 }
 
+/** 도시 전체 도로망: 이웃한 값의 차이로 적힌 좌표를 되돌린다 */
+export function unpackCity(D) {
+  const n = D.ex.length, ep = D.ep = new Float32Array(n * 3); let x = 0, z = 0; for (let i = 0; i < n; i++) { x += D.ex[i]; z += D.ez[i]; ep[i * 3] = x / 50; ep[i * 3 + 1] = D.ey[i] / 100; ep[i * 3 + 2] = z / 50; }
+  const h = D.eh, m = h.length / 11; for (let k = 0; k < 2; k++) for (let i = 1; i < m; i++) h[k * m + i] += h[k * m + i - 1]; D.ex = D.ez = D.ey = null; return D;
+}
+/** 전체 지도용 땅 모양 */
+export function outline(D, k) { const P = new Path2D(), v = D['m_' + k]; let i = 0; for (const n of D['m_' + k + '_n']) { for (let j = 0; j < n; j++, i += 2) P[j ? 'lineTo' : 'moveTo'](v[i] * 3, v[i + 1] * 3); P.closePath(); } return P; }
+
 export const CLS = ['trunk', 'secondary', 'tertiary', 'residential', 'unclassified', 'living_street', 'service'];
 
 /** 도로 그래프: 위치 → 도로 찾기, 높이, 충돌 */
 export class Roads {
   constructor(D) {
     this.D = D; const h = D.eh, p = D.ep; this.p = p; this.edges = [];
-    const out = this.out = Array.from({ length: D.meta.nodes }, () => []);
-    this.grid = new Map();
-    for (let i = 0, k = 0; k < h.length; i++, k += 12) {
-      const e = { i, a: h[k], b: h[k + 1], o: h[k + 2], n: h[k + 3], dir: h[k + 4], lanes: h[k + 5], w: h[k + 6] / 100, lw: h[k + 7] / 100, name: D.meta.names[h[k + 8]], spd: h[k + 9], cls: h[k + 10], link: h[k + 11], sig: [], cum: null, len: 0, hi: 0 };
-      e.cum = new Float32Array(e.n);
-      for (let j = 0; j < e.n; j++) {
-        const q = (e.o + j) * 3; e.hi = Math.max(e.hi, p[q + 1]);
-        if (j) { e.len += Math.hypot(p[q] - p[q - 3], p[q + 2] - p[q - 1]); e.cum[j] = e.len; this.addCell(e, j - 1); }
+    const N = D.meta.nodes, out = this.out = Array.from({ length: N }, () => []), deg = this.deg = new Uint8Array(N), none = this.none = [], m = h.length / 11, np = p.length / 3;
+    const C = this.cum = new Float32Array(np), TG = this.tg = new Float32Array(np * 2), SL = this.sl = new Float32Array(np); this.blk = new Map(); [this.ox, this.oz, this.bt] = D.meta.grid; this.byTile = new Map(); this.tiles = new Map();
+    for (let i = 0, o = 0; i < m; i++) {
+      const H = (k) => h[k * m + i], n = H(2), e = { i, a: H(0), b: H(1), o, n, dir: H(3), lanes: H(4), w: H(5) / 100, lw: H(6) / 100, name: D.meta.names[H(7)], spd: H(8), cls: H(9), link: H(10), sig: none, len: 0, hi: 0, low: false, sl: false, bay: undefined, wide: false };
+      let x0 = 1e9, x1 = -1e9, z0 = 1e9, z1 = -1e9, hi = 0, len = 0, pa = 0, pb = 0; C[o] = 0;
+      for (let j = 0; j < n; j++) {
+        const q = (o + j) * 3, x = p[q], y = p[q + 1], z = p[q + 2]; if (Math.abs(y) > hi) hi = Math.abs(y); if (y < -.06) e.low = true; if (x < x0) x0 = x; if (x > x1) x1 = x; if (z < z0) z0 = z; if (z > z1) z1 = z;
+        // 꼭짓점 방향: 앞뒤 구간의 가운데
+        let a = 0, b = 0, l = 0; if (j < n - 1) { a = p[q + 3] - x; b = p[q + 5] - z; l = Math.hypot(a, b); C[o + j + 1] = len += l; a /= l || 1; b /= l || 1; } const s = a + pa, t = b + pb, r = Math.hypot(s, t) || 1; TG[(o + j) * 2] = s / r; TG[(o + j) * 2 + 1] = t / r; pa = a; pb = b;
       }
-      const tg = e.tg = new Float32Array(e.n * 2); for (let j = 0; j < e.n; j++) { let x = 0, z = 0; for (const k of [j - 1, j]) if (k >= 0 && k < e.n - 1) { const q = (e.o + k) * 3, a = p[q + 3] - p[q], b = p[q + 5] - p[q + 2], l = Math.hypot(a, b) || 1; x += a / l; z += b / l; } const l = Math.hypot(x, z) || 1; tg[j * 2] = x / l; tg[j * 2 + 1] = z / l; }
+      e.len = len; e.hi = hi;
       // 꼭짓점 기울기: 높이를 꺾은선이 아니라 곡선으로 읽어 차가 덜컥거리지 않게 한다
-      if (e.hi > 0) { e.sl = new Float32Array(e.n); for (let j = 0; j < e.n; j++) { const a = Math.max(0, j - 1), b = Math.min(e.n - 1, j + 1), g = (i0, i1) => (p[(e.o + i1) * 3 + 1] - p[(e.o + i0) * 3 + 1]) / ((e.cum[i1] - e.cum[i0]) || 1); if (j && j < e.n - 1) { const l0 = e.cum[j] - e.cum[a], l1 = e.cum[b] - e.cum[j]; e.sl[j] = (g(a, j) * l1 + g(j, b) * l0) / (l0 + l1 || 1); } else e.sl[j] = g(a, b); } }
-      this.edges.push(e); out[e.a].push([e, 1]); if (!e.dir) out[e.b].push([e, -1]);
+      if (hi > 0) { e.sl = true; for (let j = 0; j < n; j++) { const a = o + Math.max(0, j - 1), b = o + Math.min(n - 1, j + 1), c = o + j, g = (i0, i1) => (p[i1 * 3 + 1] - p[i0 * 3 + 1]) / ((C[i1] - C[i0]) || 1); if (j && j < n - 1) { const l0 = C[c] - C[a], l1 = C[b] - C[c]; SL[c] = (g(a, c) * l1 + g(c, b) * l0) / (l0 + l1 || 1); } else SL[c] = g(a, b); } }
+      this.edges.push(e); out[e.a].push([e, 1]); if (!e.dir) out[e.b].push([e, -1]); deg[e.a]++; deg[e.b]++; const g = e.w / 2 + 2;
+      for (let a = Math.floor((x0 - g) / 512); a <= Math.floor((x1 + g) / 512); a++) for (let b = Math.floor((z0 - g) / 512); b <= Math.floor((z1 + g) / 512); b++) { const k = a * 4096 + b; let c = this.blk.get(k); if (!c) this.blk.set(k, c = { a, b, e: [], g: null }); c.e.push(e); }
+      const q = (o + (n >> 1)) * 3, k = this.tkey(p[q], p[q + 2]); let c = this.byTile.get(k); if (!c) this.byTile.set(k, c = { e: [], s: [] }); c.e.push(e); o += n;
     }
-    const [mx, mz, ms, mw, mh] = D.meta.mask; Object.assign(this, { mx, mz, ms, mw, mh });
     for (let i = 0; i < D.by.length; i += 5) (this.edges[D.by[i]].bay ||= []).push({ b: D.by[i + 1], off: D.by[i + 2], lb: D.by[i + 3], lt: D.by[i + 4] });
     for (const e of this.edges) if (e.bay?.length > 1) e.wide = e.len - e.bay.reduce((a, b) => a + b.off + b.lb, 0) < 110;
     // 신호 교차로: 접근로마다 갈 수 있는 방향(1 좌, 2 직, 4 우)과 차로 배정을 읽어 현시를 짠다
@@ -48,9 +59,9 @@ export class Roads {
       const s = { id: i / 4, x: D.sg[i], z: D.sg[i + 1], ap: [], xw: [] };
       for (let j = 0; j < D.sg[i + 3]; j++) {
         const q = (D.sg[i + 2] + j) * 8, e = this.edges[D.sa[q]], n = e.lanes + D.sa[q + 6], lanes = []; for (let k = 0; k < n; k++) lanes.push(D.sa[q + 5] >> 3 * k & 7);
-        const a = { e, dir: D.sa[q + 1] ? 1 : -1, ph: D.sa[q + 2], off: D.sa[q + 3], mv: D.sa[q + 4], lanes, bay: D.sa[q + 6], k: D.sa[q + 7] % 100 / 100, sp: D.sa[q + 7] >= 100, s }; s.ap.push(a); e.sig.push(a);
+        const a = { e, dir: D.sa[q + 1] ? 1 : -1, ph: D.sa[q + 2], off: D.sa[q + 3], mv: D.sa[q + 4], lanes, bay: D.sa[q + 6], k: D.sa[q + 7] % 100 / 100, sp: D.sa[q + 7] >= 100, s }; s.ap.push(a); if (e.sig === none) e.sig = [a]; else e.sig.push(a);
       }
-      this.signals.push(s);
+      this.signals.push(s); { const k = this.tkey(s.x, s.z); let c = this.byTile.get(k); if (!c) this.byTile.set(k, c = { e: [], s: [] }); c.s.push(s); }
     }
     for (let i = 0; i < D.xw.length; i += 4) this.signals[D.xw[i]].xw.push({ e: this.edges[D.xw[i + 1]], b: D.xw[i + 2], off: D.xw[i + 3] });
     for (const s of this.signals) this.plan(s);
@@ -91,24 +102,30 @@ export class Roads {
   }
   inBay(e, s) { return !!e.bay?.some((q) => (q.b ? e.len - s : s) < q.off + q.lb + q.lt * .4); }
   bayAt(e, s) { if (!e.bay) return 0; if (e.wide) return 1; let v = 0; for (const b of e.bay) { const q = b.b ? e.len - s : s, t = (b.off + b.lb + b.lt - q) / b.lt; v = Math.max(v, t < 0 ? 0 : t > 1 ? 1 : t); } return v * v * (3 - 2 * v); }
-  hAt(e, j, t, l) { const p = this.p, q = (e.o + j) * 3 + 1, a = p[q], b = p[q + 3]; if (!e.sl) return a + (b - a) * t; const t2 = t * t, t3 = t2 * t; return a * (2 * t3 - 3 * t2 + 1) + b * (3 * t2 - 2 * t3) + l * (e.sl[j] * (t3 - 2 * t2 + t) + e.sl[j + 1] * (t3 - t2)); }
-  addCell(e, j) {
-    const p = this.p, q = (e.o + j) * 3, m = e.w / 2 + 2;
-    const x0 = Math.min(p[q], p[q + 3]) - m, x1 = Math.max(p[q], p[q + 3]) + m, z0 = Math.min(p[q + 2], p[q + 5]) - m, z1 = Math.max(p[q + 2], p[q + 5]) + m;
-    for (let x = Math.floor(x0 / 32); x <= Math.floor(x1 / 32); x++) for (let z = Math.floor(z0 / 32); z <= Math.floor(z1 / 32); z++) {
-      const k = x * 4096 + z; let c = this.grid.get(k); if (!c) this.grid.set(k, c = []); c.push(e, j);
+  hAt(e, j, t, l) { const p = this.p, q = (e.o + j) * 3 + 1, a = p[q], b = p[q + 3]; if (!e.sl) return a + (b - a) * t; const t2 = t * t, t3 = t2 * t; return a * (2 * t3 - 3 * t2 + 1) + b * (3 * t2 - 2 * t3) + l * (this.sl[e.o + j] * (t3 - 2 * t2 + t) + this.sl[e.o + j + 1] * (t3 - t2)); }
+  tkey(x, z) { return Math.floor((x - this.ox) / this.bt) * 1000 + Math.floor((z - this.oz) / this.bt); }
+  /** 512 m 묶음 안의 32 m 칸 목록은 처음 쓸 때 만든다 */
+  cell(x, z) {
+    const i = Math.floor(x / 32), j = Math.floor(z / 32), B = this.blk.get((i >> 4) * 4096 + (j >> 4)); if (!B) return null; if (B.g) return B.g[(i & 15) * 16 + (j & 15)];
+    const g = B.g = new Array(256).fill(null), p = this.p, I = B.a * 16, J = B.b * 16;
+    for (const e of B.e) for (let k = 0, q = e.o * 3, m = e.w / 2 + 2; k < e.n - 1; k++, q += 3) {
+      const x0 = Math.max(0, Math.floor((Math.min(p[q], p[q + 3]) - m) / 32) - I), x1 = Math.min(15, Math.floor((Math.max(p[q], p[q + 3]) + m) / 32) - I), z0 = Math.max(0, Math.floor((Math.min(p[q + 2], p[q + 5]) - m) / 32) - J), z1 = Math.min(15, Math.floor((Math.max(p[q + 2], p[q + 5]) + m) / 32) - J);
+      for (let a = x0; a <= x1; a++) for (let b = z0; b <= z1; b++) (g[a * 16 + b] ||= []).push(e, k);
     }
+    return g[(i & 15) * 16 + (j & 15)];
   }
+  /** 반지름 R 안을 지날 수 있는 도로들 */
+  around(x, z, R) { const S = new Set(); for (let a = Math.floor((x - R) / 512); a <= Math.floor((x + R) / 512); a++) for (let b = Math.floor((z - R) / 512); b <= Math.floor((z + R) / 512); b++) { const B = this.blk.get(a * 4096 + b); if (B) for (const e of B.e) S.add(e); } return S; }
   /** (x,z) 주변 도로 후보. cb(edge, 진행거리, 옆거리(+오른쪽), 높이) */
   each(x, z, cb) {
-    const c = this.grid.get(Math.floor(x / 32) * 4096 + Math.floor(z / 32)); if (!c) return;
+    const c = this.cell(x, z); if (!c) return;
     const p = this.p;
     for (let i = 0; i < c.length; i += 2) {
       const e = c[i], j = c[i + 1], q = (e.o + j) * 3, dx = p[q + 3] - p[q], dz = p[q + 5] - p[q + 2], l2 = dx * dx + dz * dz || 1;
       let t = ((x - p[q]) * dx + (z - p[q + 2]) * dz) / l2; const t0 = t; t = t < 0 ? 0 : t > 1 ? 1 : t;
       const ex = x - p[q] - dx * t, ez = z - p[q + 2] - dz * t, l = Math.sqrt(l2);
       const d = Math.hypot(ex, ez), side = (-dz * ex + dx * ez) >= 0 ? 1 : -1;
-      cb(e, e.cum[j] + l * t, d * side, this.hAt(e, j, t, l), dx / l, dz / l, (j === 0 && t0 < 0) || (j === e.n - 2 && t0 > 1) ? Math.abs(t0 - t) * l : 0);
+      cb(e, this.cum[e.o + j] + l * t, d * side, this.hAt(e, j, t, l), dx / l, dz / l, (j === 0 && t0 < 0) || (j === e.n - 2 && t0 > 1) ? Math.abs(t0 - t) * l : 0);
     }
   }
   /** 지금 높이 y에서 가장 가까운 도로 */
@@ -128,7 +145,7 @@ export class Roads {
     let best = null, bd = 1e9, near = null, nd = 1e9, wall = false, hs = 0, ws = 0, end = null, pe = null, pl = 0, ps = 0, ph = 0, px = 0, pz = 0, po = 0;
     // 한 도로에서는 가장 가까운 구간 하나만 본다. 옆 구간 끝점의 높이가 섞이면 차가 덜컥거린다
     const flush = () => {
-      if (!pe) return; const e = pe, h = ph, over = Math.abs(pl) - (e.w / 2 + (e.bay ? 1.5 * this.bayAt(e, ps) : 0) + (h > .5 ? -.15 : .3)), dh = Math.abs(h - y), rec = { e, h, lat: pl, over, dx: px, dz: pz };
+      if (!pe) return; const e = pe, h = ph, over = Math.abs(pl) - (e.w / 2 + (e.bay ? 1.5 * this.bayAt(e, ps) : 0) + (Math.abs(h) > .5 ? -.15 : .3)), dh = Math.abs(h - y), rec = { e, h, lat: pl, over, dx: px, dz: pz };
       if (e === pf && over <= .5 && po <= .25 && dh < 1) own = rec;
       if (over <= 0) { if (dh < .75) { if (po > .25 || (e.dir && h > .3 && px * hx + pz * hz < -.6)) { if (!end || dh < Math.abs(end.h - y)) end = rec; } else { const w = Math.min(1.5, .02 - over) ** 2; hs += h * w; ws += w; if (dh < bd) { bd = dh; best = rec; } } } else if (h > y && h < y + 2.4) wall = true; }
       if (dh < 1.4 && over < nd) { nd = over; near = rec; }
@@ -138,27 +155,29 @@ export class Roads {
     if (own && pf.hi > .06 && (own.over <= 0 || best)) return { ok: true, h: own.h, road: own };
     if (best) { if (best.e.hi > .06 || y > .4) return { ok: true, h: hs / ws, road: best }; const k = best.over < -.3 ? 0 : this.raised(x, z); return { ok: true, h: k * .14, road: best, raised: k > .02 && k < .98 }; }
     if (end) return { ok: true, h: end.h, road: end };
-    if (y > .8) return { ok: false, rail: near, h: y };
+    if (y > .8 || y < -.7) return { ok: false, rail: near, h: y };
     if (wall) return { ok: false, rail: null, h: y };
     return this.blocked(x, z) ? { ok: false, rail: null, h: 0 } : this.flat(x, z);
   }
   flat(x, z) { const k = this.raised(x, z); return { ok: true, h: k * .14, road: null, raised: k > .02 && k < .98, pave: k > .5 }; }
   /** 보도·중앙분리대처럼 턱이 있는 곳: 0~1 (1 m 격자를 부드럽게 읽는다) */
   raised(x, z) {
-    const [X, Z, w, h] = this.D.meta.rz, r = this.D.rz, W = (w + 7) >> 3, b = (i, j) => i < 0 || j < 0 || i >= w || j >= h ? 0 : r[j * W + (i >> 3)] >> (7 - (i & 7)) & 1; x -= X + .5; z -= Z + .5; const i = Math.floor(x), j = Math.floor(z), u = x - i, v = z - j;
+    x -= this.ox + .5; z -= this.oz + .5; const i = Math.floor(x), j = Math.floor(z), u = x - i, v = z - j, B = this.bt;
+    const b = (i, j) => { const a = Math.floor(i / B), c = Math.floor(j / B), t = this.tile(a * 1000 + c)?.rz; if (!t) return 0; i -= a * B; j -= c * B; return t[j * 188 + (i >> 3)] >> (7 - (i & 7)) & 1; };
     const k = ((b(i, j) * (1 - u) + b(i + 1, j) * u) * (1 - v) + (b(i, j + 1) * (1 - u) + b(i + 1, j + 1) * u) * v - .5) / .4; return k <= 0 ? 0 : k >= 1 ? 1 : k;
   }
+  tile(k) { if (k !== this.lk || !this.lt) { this.lk = k; this.lt = this.tiles.get(k); } return this.lt; }
+  /** 건물·물·산·시 경계 밖. 아직 안 불러온 칸은 막지 않는다 */
   blocked(x, z) {
-    const i = Math.floor((x - this.mx) / this.ms), j = Math.floor((z - this.mz) / this.ms);
-    if (i < 0 || j < 0 || i >= this.mw || j >= this.mh) return true;
-    const k = j * this.mw + i; return (this.D.mask[k >> 3] >> (7 - (k & 7)) & 1) === 1;
+    const t = this.tile(this.tkey(x, z)); if (!t) return !(this.D.meta.tiles[Math.floor((x - this.ox) / this.bt) + '_' + Math.floor((z - this.oz) / this.bt)]);
+    const i = Math.floor(((x - this.ox) % this.bt) / 4), j = Math.floor(((z - this.oz) % this.bt) / 4), k = j * 375 + i; return (t.mask[k >> 3] >> (7 - (k & 7)) & 1) === 1;
   }
   at(e, s, o) {
-    const p = this.p, c = e.cum; s = s < 0 ? 0 : s > e.len ? e.len : s;
-    let lo = 0, hi = e.n - 1; while (hi - lo > 1) { const m = (lo + hi) >> 1; if (c[m] <= s) lo = m; else hi = m; }
-    const q = (e.o + lo) * 3, l = c[lo + 1] - c[lo] || 1, t = (s - c[lo]) / l;
+    const p = this.p, c = this.cum, O = e.o; s = s < 0 ? 0 : s > e.len ? e.len : s;
+    let lo = 0, hi = e.n - 1; while (hi - lo > 1) { const m = (lo + hi) >> 1; if (c[O + m] <= s) lo = m; else hi = m; }
+    const q = (e.o + lo) * 3, l = c[O + lo + 1] - c[O + lo] || 1, t = (s - c[O + lo]) / l;
     o.x = p[q] + (p[q + 3] - p[q]) * t; o.y = this.hAt(e, lo, t, l); o.z = p[q + 2] + (p[q + 5] - p[q + 2]) * t;
-    const T = e.tg, i = lo * 2, a = T[i] + (T[i + 2] - T[i]) * t, b = T[i + 1] + (T[i + 3] - T[i + 1]) * t, m = Math.sqrt(a * a + b * b) || 1; o.dx = a / m; o.dz = b / m; return o; // 꼭짓점에서도 방향이 끊기지 않게 이어 읽는다
+    const T = this.tg, i = (O + lo) * 2, a = T[i] + (T[i + 2] - T[i]) * t, b = T[i + 1] + (T[i + 3] - T[i + 1]) * t, m = Math.sqrt(a * a + b * b) || 1; o.dx = a / m; o.dz = b / m; return o; // 꼭짓점에서도 방향이 끊기지 않게 이어 읽는다
   }
   /** 차로 중심의 옆거리(진행 방향 기준 오른쪽 +) */
   laneOff(e, k, s) { const b = e.bay && s !== undefined ? 1.5 * this.bayAt(e, s) : 0; if (k < 0) return this.inBay(e, s) ? .1 : .2 + .5 * e.lw + b; return e.dir ? -e.w / 2 + .4 + (k + .5) * e.lw : (e.lanes > 1 || e.cls < 3 ? .2 + (k + .5) * e.lw + b : e.w / 4); }

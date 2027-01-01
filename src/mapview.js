@@ -34,7 +34,7 @@ export class MapView {
     }
     for (const c of this.cells.values()) c.n.sort((a, b) => a.cls - b.cls || b.len - a.len);
     // 땅은 한 번만 그려 둔다
-    const [x0, z0, x1, z1] = this.src.dom, k = this.lk = Math.min(.25, 2200 / Math.max(x1 - x0, z1 - z0)), l = this.land = document.createElement('canvas'); l.width = (x1 - x0) * k; l.height = (z1 - z0) * k; const g = l.getContext('2d'); g.setTransform(k, 0, 0, k, -x0 * k, -z0 * k); this.src.land(g);
+    const [x0, z0, x1, z1] = this.src.dom, k = this.lk = Math.min(.25, 3000 / Math.max(x1 - x0, z1 - z0)), l = this.land = document.createElement('canvas'); l.width = (x1 - x0) * k; l.height = (z1 - z0) * k; const g = l.getContext('2d'); g.setTransform(k, 0, 0, k, -x0 * k, -z0 * k); this.src.land(g);
   }
   show(car) { if (!this.cells) this.build(); this.car = car; this.open = true; this.el.querySelector('[data-m=me]').hidden = !car; this.el.hidden = false; this.setPin(null); this.size(); if (this.k === undefined || !car) this.fit(); if (car) { this.x = car.x; this.z = car.z; this.k = Math.max(this.k, this.k0 * 2); } this.keep(); this.ask(); this.c.focus(); }
   hide() { this.open = false; this.el.hidden = true; this.pt.clear(); }
@@ -51,7 +51,7 @@ export class MapView {
   pick(sx, sy) {
     const x = this.x + (sx - this.w / 2) / this.k, z = this.z + (sy - this.h / 2) / this.k, { roads } = this.src, p = roads.p; let b = null, bd = Math.max(60, 26 / this.k);
     const i0 = Math.floor(x / CELL), j0 = Math.floor(z / CELL); for (const e of roads.edges) { const t = Math.min(3, e.cls), m = (e.o + (e.n >> 1)) * 3; if (Math.abs(Math.floor(p[m] / CELL) - i0) > 1 || Math.abs(Math.floor(p[m + 2] / CELL) - j0) > 1 || e.link || e.len < 25 || !this.seen(t)) continue;
-      for (let j = 1; j < e.n; j++) { const q = (e.o + j) * 3, ax = p[q - 3], az = p[q - 1], dx = p[q] - ax, dz = p[q + 2] - az, u = clamp(((x - ax) * dx + (z - az) * dz) / (dx * dx + dz * dz || 1), 0, 1), d = Math.hypot(x - ax - dx * u, z - az - dz * u); if (d < bd) { bd = d; b = { x: ax + dx * u, z: az + dz * u, e, s: e.cum[j - 1] + Math.hypot(dx, dz) * u }; } } }
+      for (let j = 1; j < e.n; j++) { const q = (e.o + j) * 3, ax = p[q - 3], az = p[q - 1], dx = p[q] - ax, dz = p[q + 2] - az, u = clamp(((x - ax) * dx + (z - az) * dz) / (dx * dx + dz * dz || 1), 0, 1), d = Math.hypot(x - ax - dx * u, z - az - dz * u); if (d < bd) { bd = d; b = { x: ax + dx * u, z: az + dz * u, e, s: roads.cum[e.o + j - 1] + Math.hypot(dx, dz) * u }; } } }
     this.setPin(b);
   }
   setPin(b) { this.pin = b; this.box.hidden = !b; if (b) this.box.firstChild.textContent = b.e.name || '이름 없는 길'; this.ask(); }
@@ -74,8 +74,5 @@ export class MapView {
     const m = [50, 100, 200, 500, 1000, 2000, 5000, 10000].find((q) => q * k > 60) || 10000, W = m * k; g.fillStyle = '#eaeeff'; g.fillRect(18, h - 24, W, 3); g.textAlign = 'left'; g.font = '500 13px PlexKR,sans-serif'; g.fillText(m < 1000 ? m + ' m' : m / 1000 + ' km', 18, h - 36);
   }
 }
-/** 지금 맵 파일의 땅 타일로 땅·녹지·모래를 칠한다 */
-export function paintLand(D) {
-  const COL = { 0: '#1d2856', 1: '#20434a', 11: '#1c3d42', 2: '#6d6650', 3: '#263266' };
-  return (g) => { for (const kind of [0, 1, 11, 2, 3]) { g.fillStyle = g.strokeStyle = COL[kind]; g.lineWidth = 4; for (const [x, z, vo, , io, ino] of D.meta.tiles) { g.beginPath(); for (let i = io; i < io + ino; i += 3) { const a = (vo + D.ti[i]) * 4; if (D.tv[a + 3] !== kind) continue; for (let j = 0; j < 3; j++) { const q = (vo + D.ti[i + j]) * 4; g[j ? 'lineTo' : 'moveTo'](x + D.tv[q] / 80, z + D.tv[q + 1] / 80); } g.closePath(); } g.fill(); g.stroke(); } } };
-}
+/** 땅·산·모래·시 경계 밖을 칠한다 */
+export function paintLand(D, outline) { return (g) => { for (const [k, c] of [['land', '#1d2856'], ['green', '#1c3d42'], ['sand', '#6d6650'], ['out', '#111a3d']]) { g.fillStyle = c; g.fill(outline(D, k), 'evenodd'); } }; }

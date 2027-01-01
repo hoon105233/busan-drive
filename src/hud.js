@@ -19,13 +19,14 @@ export function drawGauge(c, s) {
   g.fillStyle = '#8f9cd4'; g.font = '500 17px PlexKR'; if (s.cruise) g.fillStyle = '#ffb45c'; const mm = Math.floor((s.tt || 0) / 60), av = s.tt > 1 ? s.odo / s.tt * 3.6 : 0; g.fillText((s.cruise ? `크루즈 ${s.cruise} km/h` : s.disp === 1 ? `주행 ${mm}분 ${Math.floor((s.tt || 0) % 60)}초` : s.disp === 2 ? `평균 ${av.toFixed(0)} km/h` : (s.odo / 1000).toFixed(1) + ' km') + (s.dmg ? '   차 상태 ' + Math.ceil(s.cond) + '%' : ''), 384, 214);
 }
 export class MiniMap {
-  constructor(roads, dom, c) {
-    this.c = c; this.k = .35; this.d = dom; const m = this.m = document.createElement('canvas'), k = this.k; m.width = (dom[2] - dom[0]) * k; m.height = (dom[3] - dom[1]) * k; const g = m.getContext('2d'), p = roads.p;
-    g.fillStyle = '#17204d'; g.fillRect(0, 0, m.width, m.height); const { mw, mh, ms } = roads; // 물·건물 자리는 어둡게
-    g.fillStyle = '#0a0f2a'; for (let j = 0; j < mh; j += 2) for (let i = 0; i < mw; i += 2) { const q = j * mw + i; if (roads.D.mask[q >> 3] >> (7 - (q & 7)) & 1) g.fillRect(i * ms * k, j * ms * k, ms * 2 * k + .5, ms * 2 * k + .5); }
-    g.lineCap = g.lineJoin = 'round'; for (const pass of [0, 1, 2]) for (const e of roads.edges) { const t = e.cls >= 3 ? 0 : e.cls ? 1 : 2; if (t !== pass) continue; g.strokeStyle = ['#46528f', '#c3cdf5', '#ffb45c'][t]; g.lineWidth = [1.6, 4, 4.4][t]; g.beginPath(); for (let j = 0; j < e.n; j++) { const q = (e.o + j) * 3; g[j ? 'lineTo' : 'moveTo']((p[q] - dom[0]) * k, (p[q + 2] - dom[1]) * k); } g.stroke(); }
+  /** 차 둘레 1.2 km만 그려 두고, 가장자리에 가까워지면 다시 그린다 */
+  constructor(roads, c, land) { this.c = c; this.r = roads; this.land = land; this.k = .35; this.R = 1250; this.x = this.z = 1e9; const m = this.m = document.createElement('canvas'); m.width = m.height = this.R * 2 * this.k; }
+  paint(x, z) {
+    this.x = x; this.z = z; const g = this.m.getContext('2d'), k = this.k, R = this.R, p = this.r.p; g.setTransform(1, 0, 0, 1, 0, 0); g.fillStyle = '#0a0f2a'; g.fillRect(0, 0, this.m.width, this.m.height); g.setTransform(k, 0, 0, k, (R - x) * k, (R - z) * k); g.fillStyle = '#17204d'; g.fill(this.land, 'evenodd');
+    g.lineCap = g.lineJoin = 'round'; const P = [new Path2D(), new Path2D(), new Path2D(), new Path2D()]; for (const e of this.r.around(x, z, R)) { const t = P[e.low ? 3 : e.cls >= 3 ? 0 : e.cls ? 1 : 2]; for (let j = 0; j < e.n; j++) { const q = (e.o + j) * 3; t[j ? 'lineTo' : 'moveTo'](p[q], p[q + 2]); } }
+    for (const t of [3, 0, 1, 2]) { g.strokeStyle = ['#46528f', '#c3cdf5', '#ffb45c', '#8a6a3c'][t]; g.lineWidth = [1.6, 4, 4.4, 4][t] / k; g.stroke(P[t]); }
   }
-  draw(x, z, th, v) { const g = this.c.getContext('2d'), S = 340, z0 = Math.max(1.1, 2.3 - Math.abs(v) * .045); g.setTransform(1, 0, 0, 1, 0, 0); g.fillStyle = '#0a0f2a'; g.fillRect(0, 0, S, S); g.translate(S / 2, S * .62); g.rotate(-th); g.scale(z0, z0); g.drawImage(this.m, -(x - this.d[0]) * this.k, -(z - this.d[1]) * this.k); g.setTransform(1, 0, 0, 1, S / 2, S * .62); g.fillStyle = '#ff7a1a'; g.strokeStyle = '#0a0f2a'; g.lineWidth = 3; g.beginPath(); g.moveTo(0, -17); g.lineTo(12, 13); g.lineTo(0, 6); g.lineTo(-12, 13); g.closePath(); g.stroke(); g.fill(); }
+  draw(x, z, th, v) { if (Math.hypot(x - this.x, z - this.z) > 380) this.paint(x, z); const g = this.c.getContext('2d'), S = 340, z0 = Math.max(1.1, 2.3 - Math.abs(v) * .045); g.setTransform(1, 0, 0, 1, 0, 0); g.fillStyle = '#0a0f2a'; g.fillRect(0, 0, S, S); g.translate(S / 2, S * .62); g.rotate(-th); g.scale(z0, z0); g.drawImage(this.m, -(x - this.x + this.R) * this.k, -(z - this.z + this.R) * this.k); g.setTransform(1, 0, 0, 1, S / 2, S * .62); g.fillStyle = '#ff7a1a'; g.strokeStyle = '#0a0f2a'; g.lineWidth = 3; g.beginPath(); g.moveTo(0, -17); g.lineTo(12, 13); g.lineTo(0, 6); g.lineTo(-12, 13); g.closePath(); g.stroke(); g.fill(); }
 }
 export class Sound {
   init() {

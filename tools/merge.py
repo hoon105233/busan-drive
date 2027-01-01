@@ -1,0 +1,47 @@
+"""3단계: 도시 전체가 함께 쓰는 파일(city.bin): 도로망, 신호, 길 이름, 전체 지도용 땅 모양, 칸 목록"""
+import sys,os,json,glob,pickle,struct,gzip,hashlib
+H=os.path.dirname(os.path.abspath(__file__));sys.path.insert(0,H);sys.stdout.reconfigure(encoding='utf-8')
+from common import *
+import pyarrow.parquet as pq
+from shapely.ops import unary_union
+RAW,OUT=sys.argv[1:3];N=pickle.load(open(RAW+'/net.pkl','rb'));DOM=pickle.load(open(RAW+'/dom.pkl','rb'));E=N['edges']
+bio=bytearray();man={}
+def put(name,arr):
+    while len(bio)%4: bio.append(0)
+    a=np.asarray(arr);man[name]=[len(bio),int(a.size),{'uint16':'u2','int16':'i2','uint8':'u1','float32':'f4','uint32':'u4','int32':'i4'}[a.dtype.name]];bio.extend(a.tobytes())
+names=sorted({e['name'] for e in E});ni={n:i for i,n in enumerate(names)};nid={n:i for i,n in enumerate(N['nodes'])}
+CL=['trunk','secondary','tertiary','residential','unclassified','living_street','service'];eh=[];xy=[];yy=[]
+for e in E:
+    eh.append([nid[e['a']],nid[e['b']],len(e['pts']),e['dir'],e['n'],round(e['w']*100),round(e['lw']*100),ni[e['name']],e['spd'],CL.index(e['cls']),int(e['link'])]);xy+=e['pts'];yy+=e['y']
+# 압축이 잘 되게 이웃한 값의 차이로 적는다
+eh=np.array(eh,np.int32).T.copy();eh[:2,1:]-=eh[:2,:-1].copy();put('eh',eh)
+q=np.round(np.array(xy)*50).astype(np.int32);q[1:]-=q[:-1].copy();put('ex',q[:,0]);put('ez',q[:,1]);put('ey',np.round(np.array(yy)*100).astype(np.int16))
+SH={}
+for f in glob.glob(RAW+'/shape_*.json'):
+    for s,j,b,v in json.load(open(f)): SH[s,j,b]=v
+sg=[];sa=[]
+for s,(x,z,ap) in enumerate(N['sigs']):
+    sg+=[x,z,len(sa)//8,len(ap)]
+    for j,at_b,ph,off,mv,lm,bay in ap: sa+=[j,int(at_b),ph,off,mv,lm,bay,SH.get((s,j,int(at_b)),0)]
+put('sg',np.array(sg,np.float32));put('sa',np.array(sa,np.float32));put('xw',np.array([v for t in N['XW'] for v in t],np.float32))
+put('by',np.array([v for i,e in enumerate(E) for b in e['bay'] for v in(i,int(b[0]),b[1],b[2],b[3])],np.float32))
+# 전체 지도용 땅 모양: 3 m 단위 정수, 고리마다 길이
+def rd(f): return pq.read_table(f'{RAW}/{f}.parquet').to_pylist()
+def poly(f,c,tol,mn): return shapely.make_valid(unary_union([shapely.make_valid(proj(g)) for d in rd(f) if c(d) for g in [shapely.from_wkb(d['geometry'])] if 'Polygon' in g.geom_type])).simplify(tol)
+AREA=DOM.buffer(1200).simplify(30);wat=poly('water',lambda d:d['class'] in('ocean','river','canal','water','pond'),12,0);land=AREA.difference(wat)
+G={'land':land,'green':poly('land',lambda d:d['subtype']=='forest',18,0).intersection(DOM).intersection(land),'sand':poly('land',lambda d:d['class']=='beach',8,0).intersection(land),'out':AREA.difference(DOM).intersection(land)}
+for k,g in G.items():
+    n=[];v=[]
+    for p in shapely.get_parts(g):
+        if p.geom_type!='Polygon' or p.area<(600 if k=='sand' else 4000): continue
+        for r in [p.exterior,*p.interiors]:
+            c=np.round(np.array(r.coords)[:-1]/3).astype(np.int16)
+            if r is not p.exterior and shapely.Polygon(r).area<4000: continue
+            n.append(len(c));v.append(c)
+    put('m_'+k+'_n',np.array(n,np.uint16));put('m_'+k,np.concatenate(v).reshape(-1))
+T={};tot=0
+for f in sorted(glob.glob(OUT+'/t/*.bin')): b=open(f,'rb').read();tot+=len(b);T[os.path.basename(f)[:-4]]=hashlib.sha1(b).hexdigest()[:6]
+man['meta']=dict(names=names,nodes=len(nid),dom=[round(v,1) for v in DOM.bounds],grid=[OX,OZ,BT],tiles=T)
+js=json.dumps(man,ensure_ascii=False,separators=(',',':')).encode();raw=struct.pack('<I',len(js))+js;raw+=b' '*((4-len(raw)%4)%4)
+out=gzip.compress(raw+bytes(bio),9,mtime=0);open(OUT+'/city.bin','wb').write(out)
+print('city KB',len(out)//1024,'raw KB',(len(raw)+len(bio))//1024,'tiles',len(T),'MB',round(tot/1e6,1),'turn shapes',len(SH))
