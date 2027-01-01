@@ -83,7 +83,7 @@ let toastT = 0; function toast(m, bad) { if (!m) return; const t = $('#toast'); 
 
 // ---------- 시작 위치
 function place(x, z, want, heading, y) {
-  let b = null, bd = 1e9; const o = {}; for (const e of roads.around(x, z, 1500)) { if (want ? e.name !== want : e.cls > 2) continue; if (e.len < 25 || (y !== undefined && Math.abs(e.hi - y) > 6) || (y === undefined && e.low)) continue;
+  let b = null, bd = 1e9; const o = {}; for (const e of roads.around(x, z, 1500)) { if (e.cls > 2 || (want && e.name !== want)) continue; if (e.len < 25 || (y !== undefined && Math.abs(e.hi - y) > 6) || (y === undefined && e.low)) continue;
     for (let s = 12; s < e.len - 8; s += 8) { roads.at(e, s, o); const d = Math.hypot(o.x - x, o.z - z); for (const dir of e.dir ? [1] : [1, -1]) { const th = Math.atan2(o.dx * dir, -o.dz * dir), q = heading === undefined ? 0 : (1 - Math.cos(th - heading)) * 80; if (d + q < bd) { bd = d + q; b = { e, s, dir, th }; } } } }
   if (!b) return false; roads.at(b.e, b.s, o); const l = roads.laneOff(b.e, b.e.lanes - 1), dx = o.dx * b.dir, dz = o.dz * b.dir; car.reset(o.x - dz * l, o.y, o.z + dx * l, b.th); return true;
 }

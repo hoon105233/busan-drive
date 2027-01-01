@@ -9,6 +9,10 @@ bio=bytearray();man={}
 def put(name,arr):
     while len(bio)%4: bio.append(0)
     a=np.asarray(arr);man[name]=[len(bio),int(a.size),{'uint16':'u2','int16':'i2','uint8':'u1','float32':'f4','uint32':'u4','int32':'i4'}[a.dtype.name]];bio.extend(a.tobytes())
+# 지도에 외국어로만 적힌 도로 이름을 한글로 바꾼다
+KO={'Noksansaneop-daero':'녹산산업대로','Garak-daero':'가락대로','Saneop Bridge':'산업교','Samnak 3 Hogyo':'삼락3호교','Hakgam-daero':'학감대로','洛東大路':'낙동대로','Singman-ro':'식만로','Gimhae Bridge':'김해교','Sinjeong Bridge':'신정교','Nakdongbuk-ro':'낙동북로','Dǒkchǒn-ro 14-Bǒngil':'덕천로14번길','海洋路':'해양로','Γέφυρα Νάμχανγκ':'남항대교','太宗路':'태종로','Busandaegyo Bridge':'부산대교','冬栢路':'동백로','Gwanmun-daero':'관문대로','Namhae Expressway':'남해고속도로','Jungang-daero':'중앙대로','Sewol Bridge':'세월교','Geumjeongno':'금정로','Saemaeulgyo':'새마을교','Cheyukgongwon-ro':'체육공원로','Bugok Bridge':'부곡교','釜山大学路':'부산대학로','Jungangcheonno':'중앙천로','Yeonsangyogil':'연산교길','Bansongno':'반송로','Jwadongsunhwan-ro':'좌동순환로','Br. Jwasuyeong':'좌수영교','Songjeonghaebyeongil':'송정해변길','Songjeongno':'송정로','東海高速道路':'동해고속도로','機張大路':'기장대로','Bansong-ro':'반송로','Gaejwa-ro':'개좌로','鉄馬路':'철마로','Hageun 2 Bridge':'하근2교','Hageun Bridge':'하근교'}
+import re
+for e in E: e['name']=KO.get(e['name'],e['name'] if re.search('[가-힣]',e['name']) else '')
 names=sorted({e['name'] for e in E});ni={n:i for i,n in enumerate(names)};nid={n:i for i,n in enumerate(N['nodes'])}
 CL=['trunk','secondary','tertiary','residential','unclassified','living_street','service'];eh=[];xy=[];yy=[]
 for e in E:

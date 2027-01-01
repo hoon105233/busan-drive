@@ -685,6 +685,7 @@ for d in rd('infrastructure'):
                 xx=o.x+c*i*2.55-s_*y;zz=o.y+s_*i*2.55+c*y;T=t+math.pi/2+(math.pi if rng.random()<.3 else 0)
                 if g.contains(rect(xx,zz,T,.9,2.2)) and okcar(xx,zz,T,.05,False) and addp(xx,zz,T,2.4): n+=1
     if p.get('class')=='bus_stop':
+        g=g.centroid # 면으로 그려진 정류장도 있다
         if not DOM.contains(g): continue
         best=None
         for k in RT.query(g.buffer(24)):
