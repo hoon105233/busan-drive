@@ -59,6 +59,22 @@ def dens(e):
     for at_b,off,lb,lt in e['bay']:
         for q in np.linspace(off+lb,off+lb+lt,8): r.add(round(e['L'].length-q if at_b else q,2))
     return sorted(x for x in r if 0<x<e['L'].length)
+def tap(e,d): # 이 거리에서 바깥쪽이 줄어든 양(일방통행은 오른쪽만, 양방향은 양쪽에 반씩)
+    v=0
+    for b,w,l in e['tp']: q=e['L'].length-d if b else d;v=max(v,w*max(0,1-q/l))
+    return v
+def sidew(e,d): # (왼쪽, 오른쪽) 절반 폭
+    t=tap(e,d);h=e['w']/2;return (h,h-t) if e['dir'] else (h-t/2,h-t/2)
+def tds(e): # 폭이 바뀌는 경계점
+    r=[]
+    for b,w,l in e['tp']: r+=[e['L'].length-l if b else l]
+    return r
+def body(e,ln=None,m=0): # 길의 면
+    if not e['tp']: return (ln or e['L']).buffer(e['w']/2+m,cap_style='flat')
+    LL=e['L'].length;ds=np.unique(np.round(np.r_[np.arange(0,LL,4),LL,tds(e)],2));l=[];r=[]
+    for d in ds:
+        p=e['L'].interpolate(d);a=e['L'].interpolate(max(0,d-.5));b=e['L'].interpolate(min(LL,d+.5));t=math.dist((a.x,a.y),(b.x,b.y)) or 1;ux,uz=(b.x-a.x)/t,(b.y-a.y)/t;hl,hr=sidew(e,d);l.append((p.x+uz*(hl+m),p.y-ux*(hl+m)));r.append((p.x-uz*(hr+m),p.y+ux*(hr+m)))
+    g=shapely.make_valid(unary_union([shapely.make_valid(Polygon([a,b,c,d])) for a,b,c,d in zip(l,l[1:],r[1:],r)]).buffer(.01));return g.intersection(ln.buffer(e['w'],cap_style='flat')) if ln is not None else g
 # ---------- polygons
 def fix(g): return shapely.make_valid(g) if not g.is_valid else g
 def load(f,cond): return [fix(proj(d['g'])) for d in rd(f) if 'Polygon' in d['g'].geom_type and cond(d)]
@@ -90,8 +106,8 @@ for e in edges:
         gr.append(unary_union([shapely.make_valid(q) for q in wd]).union(shapely.ops.substring(e['L'],*( (LL_-off-lb,LL_) if at_b else (0,off+lb))).buffer(e['w']/2+BH,cap_style='flat')))
         swM.append(gr[-1].buffer(3.2,join_style='mitre',cap_style='flat'))
     for ln in ([e['L']] if e['hi']<=.06 else ground_runs(e)):
-        gr.append(ln.buffer(e['w']/2,cap_style='round',quad_segs=3))
-        if e['cls'] in MAIN and e['cls']!='trunk': swM.append(ln.buffer(e['w']/2+3.2,cap_style='flat',join_style='mitre',mitre_limit=1.6))
+        gr.append(ln.buffer(e['w']/2,cap_style='round',quad_segs=3) if not e['tp'] else body(e,ln).buffer(.02))
+        if e['cls'] in MAIN and e['cls']!='trunk': swM.append(ln.buffer(e['w']/2+3.2,cap_style='flat',join_style='mitre',mitre_limit=1.6) if not e['tp'] else body(e,ln,3.2))
         elif e['cls']!='trunk': sw.append(ln.buffer(e['w']/2+(3.2 if e['cls'] in MAIN else .9),cap_style='flat',join_style='mitre',mitre_limit=1.6))
 # 지하로 내려가는 열린 구간은 땅을 판다. 위로 지나는 길은 그대로 둔다
 hole=[]
@@ -115,19 +131,28 @@ if not hole.is_empty: hole=hole.difference(unary_union(gr+[Polygon()]).buffer(-.
 if not hole.is_empty: hole=unary_union([q for q in shapely.get_parts(hole.buffer(.05)) if q.geom_type=='Polygon' and q.area>3])
 road=unary_union(gr).buffer(.6,quad_segs=1).buffer(-.6,quad_segs=1)
 # 교차로 모퉁이를 둥글게 깎는다
-WZ=unary_union(WZ);ft=[];rt_=STRtree(list(getattr(road,'geoms',[road])))
-RP=list(getattr(road,'geoms',[road]))
+WZ=unary_union(WZ);ft=[];rt_=STRtree(gr)
 for n in A:
     I_=[edges[j] for j in A[n]]
     if len(I_)<3 or ny[n]>.05: continue
-    m=sum(e['cls'] in MAIN and e['cls']!='trunk' for e in I_);r_=7 if m>=3 else 5 if m else 3.5
+    m=sum(e['cls'] in MAIN and e['cls']!='trunk' for e in I_);s2=sum(e['cls']=='secondary' and not e['link'] for e in I_);r_=12 if s2>=3 else 9 if m>=3 else 5.5 if m else 3.5
     if any(e['cls']=='trunk' for e in I_): r_=2.5
     c=Point(npos[n]);R_=max(e['w'] for e in I_)*.75+r_*1.6;d_=c.buffer(R_+r_*2)
-    loc=unary_union([RP[k].intersection(d_) for k in rt_.query(d_)])
+    loc=unary_union([gr[k] for k in rt_.query(d_)]).intersection(d_)
     f7=loc.buffer(r_,quad_segs=5).buffer(-r_,quad_segs=5).intersection(c.buffer(R_))
     if WZ.intersects(f7): f7=f7.difference(WZ).union(loc.buffer(1.2,quad_segs=4).buffer(-1.2,quad_segs=4).intersection(c.buffer(R_)))
     ft.append(f7)
 road=unary_union([road]+[f.simplify(.08) for f in ft])
+GORE=[]
+for n,i,j,div,right,keep,two in N_['BR']:
+    if i not in lid or j not in lid: continue
+    a,b=edges[lid[i]],edges[lid[j]];near=Point(N_['npos'][n]).buffer(170)
+    M_=unary_union([a['L'].buffer(a['w']/2,cap_style='flat')]+[edges[q]['L'].buffer(edges[q]['w']/2,cap_style='flat') for m in(a['a'],a['b']) for q in A[m] if q not in(lid[i],lid[j]) and edges[q]['cls'] in MAIN and not edges[q]['link'] and edges[q]['dir']]);B_=b['L'].buffer(b['w']/2,cap_style='flat')
+    if a['hi']>.06 or b['hi']>.06: continue
+    U_=shapely.make_valid(unary_union([M_,B_]).intersection(near));g=shapely.make_valid(shapely.make_valid(U_.buffer(1.9,join_style='mitre')).buffer(-1.9,join_style='mitre')).difference(U_.buffer(.05))
+    for q in shapely.get_parts(shapely.make_valid(g)):
+        if q.geom_type=='Polygon' and 1.5<q.area<260: GORE.append((q,a))
+if GORE: road=noholes_(unary_union([road]+[q.buffer(.15) for q,_ in GORE])) if 0 else unary_union([road]+[q.buffer(.15) for q,_ in GORE])
 one=[e['L'].buffer(e['w']/2,cap_style='flat') for e in edges if e['dir'] and e['cls'] in('secondary','tertiary') and not e['link'] and e['hi']<=.06]
 def noholes(g,a):
     gs=getattr(g,'geoms',[g]);return unary_union([Polygon(p.exterior,[h for h in p.interiors if Polygon(h).area>a]) for p in gs if p.geom_type=='Polygon'])
@@ -176,7 +201,7 @@ B=[]
 LM={'벡스코 제1전시장':(26,2),'벡스코 제2전시장':(28,2),'벡스코 컨벤션홀':(24,2),'벡스코 오디토리움':(28,2),'Shinsegae':(58,3),'롯데백화점':(60,3),'빅루프':(-1,4),'스몰루프':(-1,4),'시네마운틴':(34,3),'비프힐':(22,3),'누리마루 APEC 하우스':(14,5),'The Bay 101':(12,3),'영상산업센터':(48,1),'롯데백화점 광복점':(56,3),'롯데백화점 부산본점':(62,3)}
 import re
 SQ=box(*CORE.buffer(120).bounds)
-for d in rd('building'):
+for d in rd('building') if not os.environ.get('NOB') else []:
     if d['g'].geom_type!='Polygon': continue
     p=d;nm=(p['names'] or {}).get('primary') or '';g=proj(d['g'])
     h=p.get('height') or (p.get('num_floors') or 0)*3.1; ty=0
@@ -238,8 +263,9 @@ def poly_layer(g,c,region):
                         if p not in vm: vm[p]=len(vs);vs.append((p[0],p[1],0))
                         ix.append(vm[p])
                 add((i,j),vs,ix,c)
-lands=land
-poly_layer(lands,0,land); poly_layer(green.intersection(lands).simplify(.6),1,DOM); poly_layer(forest.intersection(lands).simplify(1),11,DOM)
+lands=land;BRG=unary_union([road,sideM,side]).intersection(wat.buffer(.3)) if not wat.is_empty else Polygon()
+if not hole.is_empty: BRG=BRG.difference(hole)
+poly_layer(shapely.make_valid(unary_union([land,BRG])),0,land); poly_layer(green.intersection(lands).simplify(.6),1,DOM); poly_layer(forest.intersection(lands).simplify(1),11,DOM)
 poly_layer(sand.simplify(.5),2,DOM); poly_layer(plaza.simplify(.5),3,DOM); poly_layer(side,4,DOM); poly_layer(road,5,DOM)
 poly_layer(wat.difference(hole),9,DOM)
 log('ground polys',sum(len(t[0]) for t in tiles.values()))
@@ -278,7 +304,7 @@ def offs(p,o):
 CUT=None # 이 안에는 차선을 그리지 않는다(교차로 안쪽, 갈라지는 길이 겹치는 곳)
 def strip(p,o,w,c,a=0,b=0,ys=None,ex=(),us=1):
     """p polyline, trimmed a from start,b from end"""
-    if CUT is None or ys is not None: return strip_(p,o,w,c,a,b,ys,ex,us)
+    if CUT is None: return strip_(p,o,w,c,a,b,ys,ex,us)
     ln=LineString(p);L_=ln.length
     if L_-a-b<2: return
     ds=np.unique(np.r_[np.arange(a,L_-b,1.0),L_-b]);q=[ln.interpolate(x).coords[0] for x in ds];q0=[ln.interpolate(max(0,x-.3)).coords[0] for x in ds];q1=[ln.interpolate(min(L_,x+.3)).coords[0] for x in ds]
@@ -301,17 +327,17 @@ def strip_(p,o,w,c,a=0,b=0,ys=None,ex=(),us=1):
     d=0;q=[];hh=[]
     cum=[0]
     for s,t in zip(p,p[1:]): cum.append(cum[-1]+math.dist(s,t))
-    ds=[a]+[x for x in sorted(cum+list(ex)) if a+.3<x<L_-b-.3]+[L_-b]
+    ds=[a]+[x for x in sorted([*cum,*ex,*np.arange(60,L_,60)]) if a+.3<x<L_-b-.3]+[L_-b] # 칸보다 긴 조각은 저장할 때 잘려 차선이 사라지므로 60 m마다 나눈다
     q=[ln.interpolate(x).coords[0] for x in ds]
     if callable(o): O_=[o(x) for x in ds];l=[offs(q,O_[i]-w/2)[i] for i in range(len(q))];r=[offs(q,O_[i]+w/2)[i] for i in range(len(q))]
     else: l=offs(q,o-w/2);r=offs(q,o+w/2)
-    if us!=1: ds=[x*us for x in ds]
+    dr_=ds;ds=[x*us for x in ds]
     if ys is None:
         for i in range(len(q)-1):
             k=key((q[i][0]+q[i+1][0])/2,(q[i][1]+q[i+1][1])/2)
             add(k,[(*l[i],ds[i]),(*r[i],ds[i]),(*l[i+1],ds[i+1]),(*r[i+1],ds[i+1])],[0,2,1,1,2,3],c)
     else:
-        hh=np.interp(ds,cum,ys)
+        hh=np.interp(dr_,cum,ys)
         elev.append(([(l[i][0],hh[i],l[i][1],ds[i],c) for i in range(len(q))]+[(r[i][0],hh[i],r[i][1],ds[i],c) for i in range(len(q))],len(q)))
 def cross_quad(e,at_b,off,depth,c,lo,hi):
     """quad across road from lateral lo..hi, beginning off from end, depth away"""
@@ -321,11 +347,68 @@ def cross_quad(e,at_b,off,depth,c,lo,hi):
     f=lambda q,o:(q[0]-dz*o,q[1]+dx*o)
     vs=[(*f(a,lo),0),(*f(a,hi),hi-lo),(*f(b,lo),0),(*f(b,hi),hi-lo)]
     add(key(*a),vs,[0,2,1,1,2,3],c)
+TXM=[] # 떠 있는 표시: (세모 좌표들, 종류)
+def put_tris(e,dirn,d,o,T,c):
+    """노면에 세모들을 그린다. T: (오른쪽, 앞쪽) m 좌표, d: 길 위 거리, dirn: 진행 방향"""
+    l=e['L'];LL=l.length;P={}
+    def at(x,y):
+        q=min(LL,max(0,d+dirn*y));p=l.interpolate(q);a=l.interpolate(max(0,q-.5));b=l.interpolate(min(LL,q+.5));t=math.dist((a.x,a.y),(b.x,b.y)) or 1;ux,uz=(b.x-a.x)/t*dirn,(b.y-a.y)/t*dirn;return (p.x-uz*(x+o),yat(LI[id(e)],p) if e['hi']>.06 else 0.,p.y+ux*(x+o))
+    for t in T:
+        v=[P.setdefault(q,at(*q)) for q in t]
+        if e['hi']>.06: TXM.append((v,c))
+        else:
+            if (v[1][0]-v[0][0])*(v[2][2]-v[0][2])-(v[1][2]-v[0][2])*(v[2][0]-v[0][0])>0: v=v[::-1]
+            add(key(v[0][0],v[0][2]),[(q[0],q[2],0) for q in v],[0,1,2],c)
+LI={id(e):i for i,e in enumerate(edges)}
+ARW={}
+def tri3(e,at_b,d,o,m):
+    T=[];sh=.09;q=lambda *P:T.extend([(P[0],P[k],P[k+1]) for k in range(1,len(P)-1)])
+    if m==8: return
+    if m&2: q((-sh,0),(sh,0),(sh,3.4),(-sh,3.4));q((-.42,3.3),(.42,3.3),(0,5.2))
+    for bit,s in((1,-1),(4,1)):
+        if not m&bit: continue
+        y0=1.0 if m&2 else 2.6
+        if not m&2: q((-sh,0),(sh,0),(sh,y0+.1),(-sh,y0+.1))
+        q((-s*sh,y0-.1),(s*sh,y0-.1),(s*.55,y0+.75),(s*.55,y0+1.05));q((s*.5,y0+.35),(s*.5,y0+1.45),(s*1.15,y0+.9))
+    put_tris(e,1 if at_b else -1,d,o,T,6)
+GL={}
+def glyph(ch):
+    if ch in GL: return GL[ch]
+    from fontTools.ttLib import TTFont
+    from fontTools.pens.recordingPen import DecomposingRecordingPen
+    global FT
+    try: FT
+    except NameError: FT=TTFont(os.path.join(os.path.dirname(os.path.abspath(__file__)),'..','public','fonts','dohyeon.woff2'));
+    g=FT.getBestCmap().get(ord(ch))
+    if not g: GL[ch]=None;return None
+    pen=DecomposingRecordingPen(FT.getGlyphSet());FT.getGlyphSet()[g].draw(pen);R_=[];c=[]
+    for op,a in pen.value:
+        if op=='moveTo': c=[a[0]]
+        elif op=='lineTo': c.append(a[0])
+        elif op=='curveTo':
+            p0=c[-1];c+=[tuple((1-t)**3*p0[i]+3*t*(1-t)**2*a[0][i]+3*t*t*(1-t)*a[1][i]+t**3*a[2][i] for i in(0,1)) for t in(.33,.66,1)]
+        elif op=='qCurveTo':
+            pts=list(a);p0=c[-1]
+            for k in range(len(pts)-1):
+                q1=pts[k];q2=pts[k+1] if k==len(pts)-2 else ((pts[k][0]+pts[k+1][0])/2,(pts[k][1]+pts[k+1][1])/2);c+=[tuple((1-t)**2*p0[i]+2*t*(1-t)*q1[i]+t*t*q2[i] for i in(0,1)) for t in(.5,1)];p0=q2
+        elif op in('closePath','endPath') and len(c)>2: R_.append(c)
+    G=Polygon()
+    for r in sorted(R_,key=lambda r:-abs(Polygon(r).area)): G=G.symmetric_difference(shapely.make_valid(Polygon(r)))
+    em=FT['head'].unitsPerEm;G=shapely.affinity.scale(G,1/em,1/em,origin=(0,0)).simplify(.012);GL[ch]=([tuple(tuple(np.round(p,3)) for p in t.exterior.coords[:3]) for t in shapely.constrained_delaunay_triangles(G).geoms],FT['hmtx'][g][0]/em);return GL[ch]
+import shapely.affinity
+def rtext(e,dirn,d,o,t,wide=2.3,tall=3.6,c=6):
+    """차로 폭 안에 길게 늘인 글자"""
+    G=[glyph(ch) for ch in t]
+    if not G or None in G: return
+    W=sum(g[1] for g in G);k=min(wide/W,1.25);x=-W*k/2;T=[]
+    for tr_,ad in G: T+=[tuple((x+p[0]*k,p[1]*tall) for p in q) for q in tr_];x+=ad*k
+    put_tris(e,dirn,d,o,T,c)
 def arrow(e,at_b,d,o,m):
     """차로 화살표. d: 화살표 꼬리 위치, o: 진행 방향 오른쪽 거리, m: 1 좌 2 직 4 우"""
     a=e['L'].interpolate(d).coords[0];b=e['L'].interpolate(max(0,min(e['L'].length,d+(1 if at_b else -1)))).coords[0];l=math.dist(a,b)
     if l<.5: return
     dx,dz=(b[0]-a[0])/l,(b[1]-a[1])/l
+    if e['hi']>.06: return tri3(e,at_b,d,o,m)
     def tri(P): add(key(*a),[(a[0]+dx*y-dz*(x+o),a[1]+dz*y+dx*(x+o),0) for x,y in P],[0,1,2] if len(P)==3 else [0,1,2,0,2,3],6)
     sh=.09
     if m==8:
@@ -339,20 +422,24 @@ def arrow(e,at_b,d,o,m):
         if not m&2: tri([(-sh,0),(sh,0),(sh,y0+.1),(-sh,y0+.1)])
         tri([(-s*sh,y0-.1),(s*sh,y0-.1),(s*.55,y0+.75),(s*.55,y0+1.05)]);tri([(s*.5,y0+.35),(s*.5,y0+1.45),(s*1.15,y0+.9)])
 def trim(e,n):
+    """(차로선, 가운데선)을 교차점 앞에서 얼마나 끊는가. 곧게 이어지는 더 큰 길의 차로선은 작은 길과 만나도 끊지 않는다"""
     m=0
     for at_b,off in e.get('xw',[]):
         if (e['b'] if at_b else e['a'])==n: m=max(m,off+.2)
-    if m: return m
-    o=[edges[j] for j in A[n] if edges[j] is not e]
-    if len(o)<2: return 0
-    p=e['pts'] if e['a']==n else e['pts'][::-1]
-    a0=math.atan2(p[1][1]-p[0][1],p[1][0]-p[0][0]);best=0
+    if m: return m,m
+    o=[edges[j] for j in A[n] if edges[j] is not e and edges[j]['cls'] in MAIN]
+    def dr(f):
+        l=f['L'] if f['a']==n else LineString(f['L'].coords[::-1]);p=l.interpolate(min(3,l.length*.4));q=l.interpolate(min(15,l.length));return math.atan2(q.y-p.y,q.x-p.x)
+    a0=dr(e);X=[];go=False
     for f in o:
-        if f['cls'] not in MAIN and e['cls'] in MAIN: continue
-        q=f['pts'] if f['a']==n else f['pts'][::-1];a1=math.atan2(q[1][1]-q[0][1],q[1][0]-q[0][0]);s=abs(math.sin(a1-a0))
-        if s>.35: best=max(best,f['w']/2/s+1)
-        elif math.cos(a1-a0)>0: best=max(best,min(25,(f['w']+e['w'])/2/max(s,.12)*.6))
-    return min(best,30)
+        c=math.cos(dr(f)-a0);s_=abs(math.sin(dr(f)-a0))
+        if c<-.8 and (not f['link'] or e['link']): go=True
+        elif s_>.45 and not f['link']: X.append((f['w']/2/s_+1,f,s_))
+        elif s_>.45 and e['link'] and not f['link']: X.append((f['w']/2/s_+1,f,s_))
+    if not X: return 0,0
+    t=min(30,max(x[0] for x in X));rk=lambda f:(PR.get(f['cls'],3),-f['w'])
+    if go and not e['link'] and all(rk(e)<rk(x[1]) for x in X): return 0,t
+    return t,t
 # 신호 교차로 안쪽: 정지선 끝점들을 감싼 다각형
 JZ=[]
 for s_,legs_ in enumerate(SL):
@@ -364,40 +451,79 @@ for s_,legs_ in enumerate(SL):
         P+=[(m[0]-(b[1]-a[1])/l*h*s,m[1]+(b[0]-a[0])/l*h*s) for s in(-1,1)]
     JZ.append(shapely.MultiPoint(P).convex_hull.buffer(-.4) if len(P)>5 else Polygon())
 JT=STRtree(JZ);PR={'trunk':0,'secondary':1,'tertiary':2}
+def yat(j,q):
+    e=edges[j]
+    if e['hi']<=.06: return 0.
+    P=e['pts'];return float(np.interp(L[j].project(q),np.r_[0,np.cumsum([math.dist(a,b) for a,b in zip(P,P[1:])])],e['y']))
+BODY=[None]*len(edges)
+def bod(j):
+    if BODY[j] is None: BODY[j]=body(edges[j])
+    return BODY[j]
+pk=lambda x,k:(x['link'],PR.get(x['cls'],3),-x['w'],k)
 def cuts(i):
-    """(가운데선·차로선용, 가장자리선용) 지우는 곳"""
-    e=edges[i];z=[JZ[k] for k in JT.query(e['L']) if not JZ[k].is_empty];lo=[];hi=[]
-    for n in(e['a'],e['b']):
-        ns={n}|{m for j in A[n] if edges[j]['L'].length<30 for m in(edges[j]['a'],edges[j]['b'])}
-        near=Point(npos[n]).buffer(75)
-        for j in {j for m in ns for j in A[m]}:
-            f=edges[j]
-            if j==i or f['cls'] not in MAIN or f['hi']>.06: continue
-            g=f['L'].buffer(f['w']/2-.45,cap_style='flat').intersection(near);hi.append(g)
-            pk=lambda x,k:(x['link'],PR.get(x['cls'],3),-x['w'],k)
-            if pk(f,j)<pk(e,i): lo.append(g)
+    """(가운데선·차로선용, 가장자리선용) 지우는 곳, 본선에 나란히 붙은 연결로"""
+    e=edges[i];lo=[];hi=[];lk=[];me=bod(i)
+    if e['hi']<=.06: lo=[JZ[k] for k in JT.query(e['L']) if not JZ[k].is_empty];hi=lo[:]
+    for j in tr.query(me):
+        f=edges[j]
+        if j==i or f['cls']=='service': continue
+        x=bod(j).intersection(me)
+        touch=f['link']!=e['link'] and bod(j).distance(me)<.6 and f['dir'] and e['dir']
+        if x.area<.8 and not touch: continue
+        # 겹치는 곳이 여럿이면 높이가 같은 곳만 본다
+        ok=[q for q in(shapely.get_parts(x) if x.area>=.8 else [shapely.ops.nearest_points(bod(j),me)[0]]) if (c:=q.centroid) and abs(yat(j,c)-yat(i,c))<1.3]
+        if not ok: continue
+        z=bod(j).intersection(unary_union(ok).buffer(40)) if (f['hi']>.06 or e['hi']>.06) else bod(j)
+        hi.append(z.buffer(-.45));ln_=e['L'].interpolate(e['L'].project(ok[0].centroid))
+        if f['cls'] in MAIN and pk(f,j)<pk(e,i): lo.append(z.buffer(-.45))
+        if f['link'] and not e['link']: lk.append(z)
     u=lambda q:(lambda v:(shapely.prepare(v),v)[1] if not v.is_empty else None)(unary_union(q)) if q else None
-    return u(z+lo),u(z+hi)
+    return u(lo),u(hi),u(lk)
+def runs(e,o,z): # 가장자리가 z에 붙어 있는 구간들
+    ds=np.arange(0,e['L'].length,1.5);r=[];cur=None
+    if len(ds)<4: return r
+    P=[]
+    for d in ds:
+        p=e['L'].interpolate(d);a=e['L'].interpolate(max(0,d-.5));b=e['L'].interpolate(min(e['L'].length,d+.5));t=math.dist((a.x,a.y),(b.x,b.y)) or 1;P.append((p.x-(b.y-a.y)/t*o,p.y+(b.x-a.x)/t*o))
+    ok=shapely.dwithin(z,shapely.points(P),.45)
+    for d,k in zip(ds,ok):
+        if k: cur=cur or [d,d];cur[1]=d
+        elif cur: r.append(cur);cur=None
+    if cur: r.append(cur)
+    return [q for q in r if q[1]-q[0]>6]
 for i_,e in enumerate(edges):
     if e['cls'] not in MAIN: continue
-    C1,C2=cuts(i_) if e['hi']<=.06 else (None,None);CUT=C1
-    ta,tb=trim(e,e['a']),trim(e,e['b']); ys=e['y'] if e['hi']>.06 else None; w=e['w'];n=e['n']
+    C1,C2,LK_=cuts(i_);CUT=C1
+    (ta,ca),(tb,cb)=trim(e,e['a']),trim(e,e['b']);us=.4 if e['cls']=='trunk' else 1; ys=e['y'] if e['hi']>.06 else None; w=e['w'];n=e['n']
     lw=(w-(.8 if e['dir'] else 1.2))/(n if e['dir'] else 2*n); e['lw']=lw
     if e['link']:
-        CUT=C2;strip(e['pts'],-w/2+.35,.13,6,ta,tb,ys);strip(e['pts'],w/2-.35,.13,6,ta,tb,ys);continue
+        CUT=C2
+        if e['dir']: strip(e['pts'],-w/2+.3,.15,7,ta,tb,ys);strip(e['pts'],w/2-.3,.15,6,ta,tb,ys)
+        else: strip(e['pts'],0,.15,7,ta,tb,ys);strip(e['pts'],-w/2+.3,.15,6,ta,tb,ys);strip(e['pts'],w/2-.3,.15,6,ta,tb,ys)
+        CUT=C1
+        for k in range(1,n if e['dir'] else 0): strip(e['pts'],-w/2+.4+k*(w-.8)/n,.13,8,ta,tb,ys)
+        continue
     lm=e.get('lm',[])
     if e['dir']:
-        CUT=C2;strip(e['pts'],-w/2+.3,.16,7,ta,tb,ys);strip(e['pts'],w/2-.3,.15,6 if e['cls']=='trunk' else 7,ta,tb,ys);CUT=C1
+        CUT=C2;ex=tds(e);strip(e['pts'],-w/2+.3,.16,7,ta,tb,ys);strip(e['pts'],(lambda d:w/2-.3-tap(e,d)) if e['tp'] else w/2-.3,.15,6 if e['cls']=='trunk' else 7,ta,tb,ys,ex);CUT=C1
+        # 연결로가 붙는 곳은 굵은 점선
+        if LK_ is not None:
+            CUT=None
+            for sd in(-1,1):
+                for q0,q1 in runs(e,sd*w/2,LK_): strip(e['pts'],sd*(w/2-.3),.3,8,max(ta,q0),max(tb,e['L'].length-q1),ys,(),1.6)
+            CUT=C1
+        if e['tp']: # 차로가 줄어드는 쪽의 차로선은 끝까지 긋지 않는다
+            wd=body({**e,'tp':[]}).difference(body(e).buffer(.1)).buffer(1.5);CUT=wd if CUT is None else unary_union([CUT,wd]);shapely.prepare(CUT)
         so=min([25+o for b_,o,_,_ in lm if b_]+[0 if not lm else 99]) if lm and ys is None else tb
         so=max(so,tb) if lm and ys is None else tb
         for k in range(1,n):
-            strip(e['pts'],-w/2+.4+k*lw,.13,8,ta,so,ys)
+            strip(e['pts'],-w/2+.4+k*lw,.13,8,ta,so,ys,(),us)
             if so>tb+3: strip(e['pts'],-w/2+.4+k*lw,.13,6,max(ta,e['L'].length-so),tb,ys) # 정지선 앞은 실선
     else:
         ex=dens(e) if e['bay'] else ();cv=(lambda d:bays(e,d)) if e['bay'] else (lambda d:0);wv=(lambda d:BH*bayv(e,d)) if e['bay'] else (lambda d:0);V=bool(e['bay'])
-        for s in(-.17,.17): strip(e['pts'],(lambda d,s=s:cv(d)+s) if V else s,.15,7,ta,tb,ys,ex)
+        for s in(-.17,.17): strip(e['pts'],(lambda d,s=s:cv(d)+s) if V else s,.15,7,max(ta,ca),max(tb,cb),ys,ex)
         for s in(-1,1):
-            CUT=C2;strip(e['pts'],(lambda d,s=s:s*(w/2-.3+wv(d))) if V else s*(w/2-.3),.15,7,ta,tb,ys,ex);CUT=C1
+            CUT=C2;strip(e['pts'],(lambda d,s=s:s*(w/2-.3+wv(d)-tap(e,d)/2)) if V or e['tp'] else s*(w/2-.3),.15,7,ta,tb,ys,sorted([*ex,*tds(e)]));CUT=C1
             inc=[o for b_,o,_,_ in lm if b_==(s>0)];so=(25+inc[0]) if inc and ys is None and e['L'].length>70 else 0
             for k in range(1,n):
                 f_=(lambda d,s=s,k=k:s*(.2+k*lw+wv(d))) if V else s*(.2+k*lw)
@@ -522,6 +648,36 @@ for sid,gs in GD.items():
         for h in ed if nl_>1 else ed[-1:]:
             for q in shapely.get_parts(h.difference(Z)):
                 if q.length>1.5: strip(list(q.coords),0,.15,8,.2,0,None,(),4)
+# 갈림길 색깔 유도선, 노면 글자, 안전지대 빗금
+for m,j,rt in N_['GUIDE']:
+    if m not in lid or j not in lid: continue
+    e,f=edges[lid[m]],edges[lid[j]]
+    if e['hi']<=.06 and e['cls']!='trunk' : continue
+    o=e['w']/2-.4-e['lw']/2;LL=e['L'].length;of=(f['w']/2-.4-f['lw']/2) if f['n']>1 else 0
+    strip(e['pts'],o if rt else -o,.5,20,max(0,LL-150),0,e['y'] if e['hi']>.06 else None);strip(f['pts'],of if rt else -of,.5,20,0,max(0,f['L'].length-90),f['y'] if f['hi']>.06 else None)
+def lane_o(e,k): return -e['w']/2+.4+(k+.5)*e['lw']
+def clearof(e,d,n): # 교차로나 횡단보도 가까이에는 글자를 쓰지 않는다
+    return all(abs((e['L'].length-o if b else o)-d)>n for b,o in e.get('xw',[])) and n<d+20
+for g,d,kd,t,rt in N_['PAINT']:
+    if g not in lid: continue
+    e=edges[lid[g]];d=min(max(d,1),e['L'].length-7)
+    if e['L'].length<14 or not e['dir']: continue
+    if kd=='speed':
+        if clearof(e,d,75):
+            for k in range(e['n']): rtext(e,1,d,lane_o(e,k),t,1.7,3.4)
+    else:
+        for k in range(e['n']):
+            ex_=k==(e['n']-1 if rt else 0);tri3(e,True,d,lane_o(e,k),(2|(4 if rt else 1) if e['n']<3 else 4 if rt else 1) if ex_ else 2)
+            if ex_ and t and d>9: rtext(e,1,d-6.5,lane_o(e,k),t,2.4,3.6)
+for q,a in GORE:
+    c=q.centroid;s_=a['L'].project(c);u0=a['L'].interpolate(max(0,s_-1));u1=a['L'].interpolate(min(a['L'].length,s_+1));t_=math.degrees(math.atan2(u1.y-u0.y,u1.x-u0.x))+45;r=q.bounds;R_=max(r[2]-r[0],r[3]-r[1]);h=unary_union([shapely.affinity.rotate(box(c.x-R_,c.y+k-.2,c.x+R_,c.y+k+.2),t_,origin=(c.x,c.y)) for k in np.arange(-R_,R_,1.6)]).intersection(q.buffer(-.12))
+    h=unary_union([h,q.buffer(-.08).difference(q.buffer(-.24))])
+    for z in shapely.get_parts(h):
+        if z.geom_type=='Polygon' and z.area>.03: 
+            for tr_ in shapely.constrained_delaunay_triangles(z.simplify(.03)).geoms:
+                v=list(tr_.exterior.coords)[:3]
+                if (v[1][0]-v[0][0])*(v[2][1]-v[0][1])-(v[1][1]-v[0][1])*(v[2][0]-v[0][0])>0: v=v[::-1]
+                add(key(c.x,c.y),[(*p,0) for p in v],[0,1,2],6)
 log('skipped guides',nk_)
 log('colour guides',nc_)
 log('left guides',ng)
@@ -545,7 +701,12 @@ for i in EL:
     for (a_,b_,ya,yb) in zip(e['pts'],e['pts'][1:],e['y'],e['y'][1:]):
         k_=max(1,math.ceil(math.dist(a_,b_)/14))
         for q_ in range(k_): p.append((a_[0]+(b_[0]-a_[0])*q_/k_,a_[1]+(b_[1]-a_[1])*q_/k_));y.append(ya+(yb-ya)*q_/k_)
-    p.append(e['pts'][-1]);y.append(e['y'][-1]);w=e['w']/2+.35;l=offs(p,-w);r=offs(p,w);cum=0
+    p.append(e['pts'][-1]);y.append(e['y'][-1]);w=e['w']/2+.35;dd_=np.r_[0,np.cumsum([math.dist(a,b) for a,b in zip(p,p[1:])])]
+    if e['tp']: # 폭이 바뀌는 경계에 점을 더 둔다
+        x_=np.unique(np.r_[dd_,[q for q in tds(e) if .5<q<dd_[-1]-.5]]);p=[(float(np.interp(q,dd_,[a[0] for a in p])),float(np.interp(q,dd_,[a[1] for a in p]))) for q in x_];y=[float(v) for v in np.interp(x_,dd_,y)];dd_=x_
+        l=[offs(p,-sidew(e,q)[0]-.35)[k] for k,q in enumerate(dd_)];r=[offs(p,sidew(e,q)[1]+.35)[k] for k,q in enumerate(dd_)]
+    else: l=offs(p,-w);r=offs(p,w)
+    cum=0
     for s in range(len(p)-1):
         if abs(y[s])<=.02 and abs(y[s+1])<=.02: continue
         y0,y1=y[s],y[s+1];A_=(l[s][0],y0,l[s][1]);B_=(r[s][0],y0,r[s][1]);C_=(l[s+1][0],y1,l[s+1][1]);D_=(r[s+1][0],y1,r[s+1][1])
@@ -585,7 +746,23 @@ for i in EL:
             if not (road.contains(q) or under): pill.append((pp[0],yy-1.3,pp[1],math.atan2(p[s+1][1]-p[s][1],p[s+1][0]-p[s][0]),e['w']))
 for vs,nn in elev:
     pass
+# 물 위의 낮은 다리: 난간과 옆면
+if not BRG.is_empty:
+    wb=wat.buffer(-.4);shapely.prepare(wb);deck_=unary_union([BRG.buffer(.02)]);nr_=0
+    allb=unary_union([road,sideM,side]);bd_=allb.boundary.intersection(wb)
+    for g in shapely.get_parts(shapely.line_merge(bd_) if bd_.geom_type!='LineString' else bd_):
+        if g.geom_type!='LineString' or g.length<2: continue
+        c=list(g.simplify(.15).segmentize(14).coords)
+        for a,b in zip(c,c[1:]):
+            if math.dist(a,b)<.05: continue
+            mm=Point((a[0]+b[0])/2,(a[1]+b[1])/2)
+            if any(edges[q]['hi']>.06 and edges[q]['L'].distance(mm)<edges[q]['w']/2+.6 and abs(yat(q,mm))<1.5 for q in tr.query(mm.buffer(1))): continue # 고가로 이어지는 곳은 막지 않는다
+            quad((a[0],-1.1,a[1]),(b[0],-1.1,b[1]),(a[0],.14,a[1]),(b[0],.14,b[1]),13);quad((a[0],.14,a[1]),(b[0],.14,b[1]),(a[0],1.1,a[1]),(b[0],1.1,b[1]),12);nr_+=1
+    log('bridge rails',nr_)
 MQ=C.defaultdict(list) # 떠 있는 차선: 칸마다 네모로
+for v,c in TXM:
+    k=tk(v[0][0],v[0][2])
+    if k: MQ[k].append(((*v[0],0,c),(*v[1],0,c),(*v[2],0,c),(*v[2],0,c)))
 for vs,nn in elev:
     for i in range(nn-1):
         a,b_=vs[i],vs[nn+i+1];k=tk((a[0]+b_[0])/2,(a[2]+b_[2])/2)
@@ -632,6 +809,17 @@ for p in getattr(RZ_,'geoms',[RZ_]):
                 shapely.prepare(sub);RA[gz_,gx_]|=shapely.contains_xy(sub,X0+gx_+.5,Z0+gz_+.5)
 log('raised mask')
 # ---------- trees & lamps
+def over(q,y,m,up=9.5): # 이 자리 위나 바로 옆에 다른 길이 지나가는가
+    return any(edges[j]['hi']>.06 and edges[j]['L'].distance(q)<edges[j]['w']/2+m and y+1.3<yat(j,q)<y+up for j in tr.query(q.buffer(14)))
+def onroad(q,y,m,me=None): # 같은 높이의 찻길 안인가
+    return any(j!=me and edges[j]['L'].distance(q)<edges[j]['w']/2+m and abs(yat(j,q)-y)<1.6 for j in tr.query(q.buffer(14)))
+HIGH=[j for j,e in enumerate(edges) if max(e['y'])>.06];HT=STRtree([edges[j]['L'] for j in HIGH])
+def high(q,m,top): # 키가 top인 물건을 여기 세우면 고가나 연결로를 뚫는가
+    for k in HT.query(q.buffer(14)):
+        j=HIGH[k];e=edges[j]
+        if e['L'].distance(q)<e['w']/2+m and .1<yat(j,q)<top: return True
+    return False
+LN_=0
 trees=[];lamps=[];bu=STRtree([b[4] for b in B]);shapely.prepare(road);road_=road;road=solidR;rng=np.random.default_rng(1+RI*100+RJ)
 def blockd(q): return any(B[k][4].distance(q)<2 for k in bu.query(q.buffer(2)))
 for e in edges:
@@ -641,24 +829,26 @@ for e in edges:
         a=e['L'].interpolate(d).coords[0];b=e['L'].interpolate(d+1).coords[0];dx,dz=b[0]-a[0],b[1]-a[1]
         for s in((1,) if e['dir'] else(1,-1)):
             o=s*(e['w']/2+1.5);q=Point(a[0]-dz*o,a[1]+dx*o)
-            if road.contains(q) or shapely.dwithin(road,q,.7) or not land.contains(q) or blockd(q): continue
+            if road.contains(q) or shapely.dwithin(road,q,.7) or not (land.contains(q) or sideM.contains(q)) or blockd(q) or over(q,0,1.5) or onroad(q,0,.5): continue
             k=int(d/18)
             if k%3==1: lamps.append((q.x,0,q.y,math.atan2(-s*dx,s*dz)))
-            else: trees.append((q.x,q.y,1 if '해변' in e['name'] or 'APEC' in e['name'] or '마린시티' in e['name'] else 0))
+            elif land.contains(q): trees.append((q.x,q.y,1 if '해변' in e['name'] or 'APEC' in e['name'] or '마린시티' in e['name'] else 0))
 for i in EL:
     e=edges[i]
     if e['cls']!='trunk': continue
     for d in np.arange(20,e['L'].length,36):
-        a=e['L'].interpolate(d).coords[0];b=e['L'].interpolate(min(d+1,e['L'].length)).coords[0];l=math.dist(a,b) or 1;dx,dz=(b[0]-a[0])/l,(b[1]-a[1])/l;o=e['w']/2+.35
+        a=e['L'].interpolate(d).coords[0];b=e['L'].interpolate(min(d+1,e['L'].length)).coords[0];l=math.dist(a,b) or 1;dx,dz=(b[0]-a[0])/l,(b[1]-a[1])/l;hw_=sidew(e,d)[1];o=hw_+.62
         y=np.interp(d,np.r_[0,np.cumsum([math.dist(p,q) for p,q in zip(e['pts'],e['pts'][1:])])],e['y'])
+        q=Point(a[0]-dz*o,a[1]+dx*o)
+        if y>.3 and (onroad(q,y,.55,i) or over(q,y,1.6)): LN_+=1;continue
         if y>2: lamps.append((a[0]-dz*o,float(y),a[1]+dx*o,math.atan2(-dx,dz)))
-log('street trees')
+log('street trees','lamps dropped',LN_)
 # 숲: 길에서 보이는 거리까지만 나무를 심는다
 if edges and not forest.is_empty:
     zone=forest.intersection(CORE).difference(wat)
     if not zone.is_empty:
         shapely.prepare(zone);n_=int(RS*RS/620);X_=rng.uniform(CX0,CX1,n_);Z_=rng.uniform(CZ0,CZ1,n_);ok=map_coordinates(dist,[(Z_-H0)/G,(X_-W0)/G],order=1)<215;X_,Z_=X_[ok],Z_[ok];ok=shapely.contains_xy(zone,X_,Z_);X_,Z_=X_[ok],Z_[ok];ok=~shapely.dwithin(solidR,shapely.points(X_,Z_),5) if len(X_) else []
-        trees+=[(x,z,2) for x,z in zip(X_[ok],Z_[ok])]
+        trees+=[(x,z,2) for x,z in zip(X_[ok],Z_[ok]) if not high(Point(x,z),2.5,9)]
 log('trees',len(trees),'lamps',len(lamps))
 # ---------- 정류장·전봇대·세워 둔 차
 prk=[];poles=[];stops=[];sideP=side;shapely.prepare(sideP);shapely.prepare(land);RT=STRtree([e['L'] for e in edges]);pts_=[]
@@ -667,7 +857,7 @@ def rect(x,z,t,hw,hl):
 def okcar(x,z,t,m=.25,walk=True):
     q=rect(x,z,t,.95+m,2.3+m)
     if hAt(x,z)>.35 or road.intersects(q) or (walk and sideP.intersects(q)) or not land.contains(q) or not DOM.contains(q): return False
-    return not any(B[k][4].intersects(q) for k in bu.query(q))
+    return not any(B[k][4].intersects(q) for k in bu.query(q)) and not high(Point(x,z),2.2,3.2)
 near_=C.defaultdict(list)
 def free(x,z,d):
     a,b=int(x//8),int(z//8)
@@ -697,7 +887,7 @@ for d in rd('infrastructure'):
         e=best[1];d0=e['L'].project(g);d0=min(max(d0,min(25,e['L'].length/2)),max(e['L'].length-25,e['L'].length/2));a=e['L'].interpolate(max(0,d0-.5)).coords[0];b=e['L'].interpolate(d0+.5).coords[0];l=math.dist(a,b) or 1;dx,dz=(b[0]-a[0])/l,(b[1]-a[1])/l;sg_=1 if e['dir'] or (g.x-a[0])*-dz+(g.y-a[1])*dx>0 else -1
         for ex in(1.7,2.3,3,3.8,4.8):
             o=sg_*(e['w']/2+ex);x,z=a[0]-dz*o,a[1]+dx*o;t=math.atan2(dz*sg_,dx*sg_);q=rect(x,z,t,.75,2.2)
-            if not road.intersects(q) and land.contains(q) and not any(B[k][4].intersects(q) for k in bu.query(q)) and hAt(x,z)<.5 and all(math.dist((x,z),s[:2])>30 for s in stops): stops.append((x,z,t));break
+            if not road.intersects(q) and land.contains(q) and not any(B[k][4].intersects(q) for k in bu.query(q)) and hAt(x,z)<.5 and not high(Point(x,z),2.5,4.5) and all(math.dist((x,z),s[:2])>30 for s in stops): stops.append((x,z,t));break
 for e in edges:
     if e['hi']>.06 or e['link'] or e['cls'] not in('residential','unclassified','living_street','service'): continue
     LL=e['L'].length;rng=np.random.default_rng(gid[L.index(e['L'])] if 0 else int(abs(e['pts'][0][0]*7+e['pts'][0][1]*13)))
@@ -716,9 +906,31 @@ for e in edges:
     for d in np.arange(6,LL-4,30):
         for s in(1,-1):
             x,z,t=at(d,s*(e['w']/2+.45));q=Point(x,z)
-            if shapely.dwithin(road,q,.2) or not land.contains(q) or not DOM.contains(q) or not free(x,z,3.0) or any(B[k][4].distance(q)<.3 for k in bu.query(q.buffer(1))) or any(math.dist((x,z),p[:2])<14 for p in poles[-400:]): continue
+            if shapely.dwithin(road,q,.2) or not land.contains(q) or not DOM.contains(q) or not free(x,z,3.0) or any(B[k][4].distance(q)<.3 for k in bu.query(q.buffer(1))) or any(math.dist((x,z),p[:2])<14 for p in poles[-400:]) or high(q,1.6,11): continue
+            if last is not None and d-last[0]<34 and any(1<yat(HIGH[k],edges[HIGH[k]]['L'].intersection(W_).representative_point())<11 for W_ in[LineString([(last[1],last[2]),(x,z)])] for k in HT.query(W_) if edges[HIGH[k]]['L'].intersects(W_)): last=None # 전깃줄이 고가를 뚫지 않게 끊는다
             poles.append((x,z,t,*(last[1:] if last is not None and d-last[0]<34 else (0,0,9))));last=(d,x,z,t);break
 log('parked',len(prk),'poles',len(poles),'stops',len(stops))
+# ---------- 도시고속도로 이정표: 기둥은 오른쪽 방호벽 밖
+GS=C.defaultdict(list)
+for g,d,kd,T,rf,x0_,x1_,rt in N_['SIGN']:
+    if g not in lid: continue
+    e=edges[lid[g]];LL=e['L'].length;d=min(max(d,1),LL-1)
+    if LL<3: continue
+    for bk in(0,-12,-25,-40,12): # 기둥 둘 자리를 찾는다
+        d2=d+bk
+        if not 1<=d2<=LL-1: continue
+        p=e['L'].interpolate(d2);a=e['L'].interpolate(max(0,d2-1));b=e['L'].interpolate(min(LL,d2+1));t=math.dist((a.x,a.y),(b.x,b.y)) or 1;ux,uz=(b.x-a.x)/t,(b.y-a.y)/t;y=yat(lid[g],p)
+        if y<-.3: continue
+        for o in(e['w']/2+.75,e['w']/2+1.6,e['w']/2+2.6):
+            q=Point(p.x-uz*o,p.y+ux*o)
+            if onroad(q,y,.4) or (y>.3 and o>e['w']/2+.8): continue
+            break
+        else: continue
+        if over(q,y,1) or over(p,y,1) or (y<.3 and blockd(q)): continue
+        k=tk(q.x,q.y)
+        if k: GS[k].append([round(q.x,1),round(y,2),round(q.y,1),round(math.atan2(uz,ux),3),round(o,1),round(e['w'],1),e['n'],kd,T,rf,x0_,x1_,rt,int(e['cls']=='trunk')])
+        break
+log('highway signs',sum(map(len,GS.values())))
 # ---------- 칸 파일
 def pack(path,arrs,meta):
     bio=bytearray();man={}
@@ -775,7 +987,7 @@ for ti in range(RN):
         o['bf']=(shapely.dwithin(road_,shapely.points(np.array(wx)),4.5) if wx else np.zeros(0)).astype(np.uint8)
         if not tl and not len(ev) and not len(CW) and not wl or not tl and not len(ev) and not len(o['coast']): continue # 온통 바다
         o={k:v for k,v in o.items() if np.size(v)}
-        gi,gj=RI*RN+ti,RJ*RN+tj;n=pack(f'{OUT}/{gi}_{gj}.bin',o,dict(tiles=tl,water=wl));tot+=n;done+=1
+        gi,gj=RI*RN+ti,RJ*RN+tj;n=pack(f'{OUT}/{gi}_{gj}.bin',o,dict(tiles=tl,water=wl,**({'gs':GS[ti,tj]} if GS[ti,tj] else {})));tot+=n;done+=1
 inv=set(k for k in SHAPE if tk(sigs[k[0]][0],sigs[k[0]][1]))
 json.dump([[SID[k[0]],gid[k[1]],int(k[2]),SHAPE[k]] for k in inv],open(f'{RAW}/shape_{RI}_{RJ}.json','w'))
 log('DONE tiles',done,'KB',tot//1024)

@@ -52,6 +52,7 @@ export class Roads {
       const q = (o + (n >> 1)) * 3, k = this.tkey(p[q], p[q + 2]); let c = this.byTile.get(k); if (!c) this.byTile.set(k, c = { e: [], s: [] }); c.e.push(e); o += n;
     }
     for (let i = 0; i < D.by.length; i += 5) (this.edges[D.by[i]].bay ||= []).push({ b: D.by[i + 1], off: D.by[i + 2], lb: D.by[i + 3], lt: D.by[i + 4] });
+    for (let i = 0; i < (D.tp?.length || 0); i += 4) (this.edges[D.tp[i]].tp ||= []).push({ b: D.tp[i + 1], w: D.tp[i + 2], l: D.tp[i + 3] });
     for (const e of this.edges) if (e.bay?.length > 1) e.wide = e.len - e.bay.reduce((a, b) => a + b.off + b.lb, 0) < 110;
     // 신호 교차로: 접근로마다 갈 수 있는 방향(1 좌, 2 직, 4 우)과 차로 배정을 읽어 현시를 짠다
     this.signals = [];
@@ -100,6 +101,8 @@ export class Roads {
       a.rs = P.some((p) => p.R.has(a));
     }
   }
+  /** 차로가 줄거나 느는 곳에서 바깥쪽이 좁아진 폭: 일방통행은 오른쪽만, 양방향은 양쪽에 반씩 */
+  tapAt(e, s, lat) { if (!e.tp || e.dir && lat < 0) return 0; let v = 0; for (const t of e.tp) v = Math.max(v, t.w * Math.max(0, 1 - (t.b ? e.len - s : s) / t.l)); return e.dir ? v : v / 2; }
   inBay(e, s) { return !!e.bay?.some((q) => (q.b ? e.len - s : s) < q.off + q.lb + q.lt * .4); }
   bayAt(e, s) { if (!e.bay) return 0; if (e.wide) return 1; let v = 0; for (const b of e.bay) { const q = b.b ? e.len - s : s, t = (b.off + b.lb + b.lt - q) / b.lt; v = Math.max(v, t < 0 ? 0 : t > 1 ? 1 : t); } return v * v * (3 - 2 * v); }
   hAt(e, j, t, l) { const p = this.p, q = (e.o + j) * 3 + 1, a = p[q], b = p[q + 3]; if (!e.sl) return a + (b - a) * t; const t2 = t * t, t3 = t2 * t; return a * (2 * t3 - 3 * t2 + 1) + b * (3 * t2 - 2 * t3) + l * (this.sl[e.o + j] * (t3 - 2 * t2 + t) + this.sl[e.o + j + 1] * (t3 - t2)); }
@@ -145,7 +148,7 @@ export class Roads {
     let best = null, bd = 1e9, near = null, nd = 1e9, wall = false, hs = 0, ws = 0, end = null, pe = null, pl = 0, ps = 0, ph = 0, px = 0, pz = 0, po = 0;
     // 한 도로에서는 가장 가까운 구간 하나만 본다. 옆 구간 끝점의 높이가 섞이면 차가 덜컥거린다
     const flush = () => {
-      if (!pe) return; const e = pe, h = ph, over = Math.abs(pl) - (e.w / 2 + (e.bay ? 1.5 * this.bayAt(e, ps) : 0) + (Math.abs(h) > .5 ? -.15 : .3)), dh = Math.abs(h - y), rec = { e, h, lat: pl, over, dx: px, dz: pz };
+      if (!pe) return; const e = pe, h = ph, over = Math.abs(pl) - (e.w / 2 + (e.bay ? 1.5 * this.bayAt(e, ps) : 0) - this.tapAt(e, ps, pl) + (Math.abs(h) > .5 ? -.15 : .3)), dh = Math.abs(h - y), rec = { e, h, lat: pl, over, dx: px, dz: pz };
       if (e === pf && over <= .5 && po <= .25 && dh < 1) own = rec;
       if (over <= 0) { if (dh < .75) { if (po > .25 || (e.dir && h > .3 && px * hx + pz * hz < -.6)) { if (!end || dh < Math.abs(end.h - y)) end = rec; } else { const w = Math.min(1.5, .02 - over) ** 2; hs += h * w; ws += w; if (dh < bd) { bd = dh; best = rec; } } } else if (h > y && h < y + 2.4) wall = true; }
       if (dh < 1.4 && over < nd) { nd = over; near = rec; }

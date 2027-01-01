@@ -68,16 +68,16 @@ this.o = {}; this.c = new THREE.Color(); this.e = new THREE.Euler(0, 0, 0, 'YXZ'
       let best = null; a.lanes.forEach((q, i) => { if (q & m) { const k = i - a.bay, d = Math.abs(k - g.lane); if (!best || d < best[1]) best = [k, d]; } }); g.want = best ? best[0] : g.lane; g.m = m; g.a = a; g.s1 = Math.min(e.len, Math.max(g.s0 + 1, e.len - a.off)); g.nx = a.rt[m]; return true;
     }
     const nd = g.dir > 0 ? e.b : e.a, o = this.o; this.r.at(e, g.dir > 0 ? e.len : 0, o); const dx = o.dx * g.dir, dz = o.dz * g.dir, ex = o.x, ez = o.z; let best = null, bs = -1e9;
-    for (const [h, d] of this.r.out[nd]) { if (h === e) continue; this.r.at(h, d > 0 ? 0 : h.len, o); if (Math.hypot(o.x - ex, o.z - ez) > 30) continue; const hx = o.dx * d, hz = o.dz * d, cs = hx * dx + hz * dz; if (cs < -.55 || keep && (cs < .75 || h.link && !e.link)) continue; const sc = cs * 1.4 + (h.cls < 3 ? 2 : h.cls * -.6) + (h.name === e.name ? .7 : 0) + Math.random() * 1.7 - (big && h.cls > 2 ? 6 : 0); if (sc > bs) { bs = sc; best = [h, d, cs, dx * hz - dz * hx]; } }
-    if (!best && keep) return false; if (!best) { g.nx = null; g.want = g.lane; return; } const [h, d, cs, sn] = best, m = cs > .75 ? 2 : sn > 0 ? 4 : 1, c1 = Math.min(e.len * .42, m === 2 ? 5 : m === 4 ? h.w / 2 + 3 : h.w / 2 + 1.5), c2 = Math.min(h.len * .42, m === 2 ? 5 : m === 4 ? e.w / 2 + 3 : e.w / 2 + 4);
-    g.m = m; g.s1 = Math.min(e.len, Math.max(g.s0 + .5, e.len - c1)); g.nx = { e: h, dir: d, s0: c2 }; g.want = m === 1 ? 0 : m === 4 ? e.lanes - 1 : Math.min(g.lane, e.lanes - 1);
+    for (const [h, d] of this.r.out[nd]) { if (h === e) continue; this.r.at(h, d > 0 ? 0 : h.len, o); if (Math.hypot(o.x - ex, o.z - ez) > 30) continue; const hx = o.dx * d, hz = o.dz * d, cs = hx * dx + hz * dz; if (cs < -.55 || keep && (cs < .75 || h.link && !e.link)) continue; const lt = (o.z - ez) * dx - (o.x - ex) * dz, sc = cs * 1.4 + (h.cls < 3 ? 2 : h.cls * -.6) + (h.name === e.name ? .7 : 0) + Math.random() * 1.7 - (big && h.cls > 2 ? 6 : 0); if (sc > bs) { bs = sc; best = [h, d, cs, dx * hz - dz * hx, lt]; } }
+    if (!best && keep) return false; if (!best) { g.nx = null; g.want = g.lane; return; } const [h, d, cs, sn, lt] = best, m = cs > .75 ? 2 : sn > 0 ? 4 : 1, c1 = Math.min(e.len * .42, m === 2 ? 5 : m === 4 ? h.w / 2 + 3 : h.w / 2 + 1.5), c2 = Math.min(h.len * .42, m === 2 ? 5 : m === 4 ? e.w / 2 + 3 : e.w / 2 + 4);
+    g.m = m; g.s1 = Math.min(e.len, Math.max(g.s0 + .5, e.len - c1)); g.nx = { e: h, dir: d, s0: c2 }; g.want = m === 1 ? 0 : m === 4 ? e.lanes - 1 : Math.min(g.lane, e.lanes - 1, e.dir && h.dir ? h.lanes - 1 : 9); // 앞에서 차로가 줄면 미리 옮긴다
     // 우회전 전용 길: 맨 오른쪽 차로에서 빠지고, 나갈 때도 맨 오른쪽 차로로 들어간다
-    if (h.link && !e.link && sn > .05) g.want = e.lanes - 1; g.join = !!e.link && !h.link && sn < -.05; g.fork = h.link && !e.link && sn > .05;
+    const rt = m === 2 ? lt > .5 : sn > .05, lf = m === 2 ? lt < -.5 : sn < -.05; if (h.link && !e.link) { if (rt) g.want = e.lanes - 1; else if (lf) g.want = 0; } g.join = !!e.link && !h.link && lf; g.fork = h.link && !e.link && rt; g.jl = m === 2 && !!e.link && !h.link && rt; // 나란히 붙은 연결로는 방향 대신 옆 위치로 안다
     let my = 9, mx = -1; for (const [q] of this.r.out[nd]) { if (q !== e && q !== h) mx = Math.max(mx, 9 - q.cls); my = Math.min(my, q.cls); } g.yield = m !== 2 && h.cls <= e.cls && e.cls > 0 || e.cls > my; if (g.join && !e.sig.length) g.yield = true; if (e.hi > 1) g.yield = false; // 큰길로 들어갈 때는 양보
   }
   extend(c) {
     while (c.q.length < 5) {
-      const g = c.q[c.q.length - 1]; if (!g.nx) return; const n = g.nx, k = Math.max(0, g.want), h = { e: n.e, dir: n.dir, s0: n.s0, lane: g.m === 1 ? Math.min(Math.max(0, g.want + (g.a?.bay || 0)), n.e.lanes - 1) : g.m === 4 || g.join ? n.e.lanes - 1 : Math.min(k, n.e.lanes - 1) }; this.choose(h, c.t === 4);
+      const g = c.q[c.q.length - 1]; if (!g.nx) return; const n = g.nx, k = Math.max(0, g.want), h = { e: n.e, dir: n.dir, s0: n.s0, lane: g.jl ? 0 : g.m === 1 ? Math.min(Math.max(0, g.want + (g.a?.bay || 0)), n.e.lanes - 1) : g.m === 4 || g.join ? n.e.lanes - 1 : Math.min(k, n.e.lanes - 1) }; this.choose(h, c.t === 4);
       const t = { ...g, lane: g.want }; c.q.push(this.curve(t, h), h);
     }
   }

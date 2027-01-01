@@ -24,5 +24,6 @@ npm run build   # docs/ 에 빌드 (GitHub Pages가 이 폴더를 보여 줘요)
 ## 데이터 출처
 
 - 도로, 건물, 토지: © OpenStreetMap contributors, Overture Maps Foundation (ODbL)
+- 차로 수, 차로별 방향, 이정표: OpenStreetMap 태그 (ODbL). 태그가 없는 길의 차로 수는 이웃 구간과 도로 등급으로 추정했어요
 - 지형: Terrain Tiles, AWS Open Data (SRTM 등)
 - 글꼴: Do Hyeon, IBM Plex Sans KR, DSEG (SIL OFL)

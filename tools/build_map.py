@@ -1,5 +1,6 @@
 """부산 전체 맵 만들기.
   python fetch_overture.py 자료폴더        # 지도 자료 받기
+  python fetch_osm_tags.py 자료폴더        # 실제 차로 수·차로별 방향·이정표(OSM 태그) 받기
   python build_map.py 자료폴더 [구역 i,j ...]  # 도로망 → 구역별 칸 → 전체 목록. 구역을 적으면 그곳만 다시 만든다
 결과는 docs/map/ (전체 도로망 city.bin, 1.5 km 칸 t/가로_세로.bin)"""
 import sys,os,subprocess,time,glob,json,pickle

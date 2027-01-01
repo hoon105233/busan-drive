@@ -29,6 +29,7 @@ for s,(x,z,ap) in enumerate(N['sigs']):
     for j,at_b,ph,off,mv,lm,bay in ap: sa+=[j,int(at_b),ph,off,mv,lm,bay,SH.get((s,j,int(at_b)),0)]
 put('sg',np.array(sg,np.float32));put('sa',np.array(sa,np.float32));put('xw',np.array([v for t in N['XW'] for v in t],np.float32))
 put('by',np.array([v for i,e in enumerate(E) for b in e['bay'] for v in(i,int(b[0]),b[1],b[2],b[3])],np.float32))
+put('tp',np.array([v for i,e in enumerate(E) for b,w,l in e['tp'] for v in(i,int(b),w,l)],np.float32)) # 차로 수가 바뀌며 폭이 줄어드는 곳
 # 전체 지도용 땅 모양: 3 m 단위 정수, 고리마다 길이
 def rd(f): return pq.read_table(f'{RAW}/{f}.parquet').to_pylist()
 def poly(f,c,tol,mn): return shapely.make_valid(unary_union([shapely.make_valid(proj(g)) for d in rd(f) if c(d) for g in [shapely.from_wkb(d['geometry'])] if 'Polygon' in g.geom_type])).simplify(tol)

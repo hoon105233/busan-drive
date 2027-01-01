@@ -5,7 +5,7 @@ import pyarrow as pa, pyarrow.fs as fs, pyarrow.parquet as pq, pyarrow.compute a
 from concurrent.futures import ThreadPoolExecutor
 B=(128.74,34.98,129.33,35.40)  # 경도·위도 범위
 R='overturemaps-us-west-2/release/2026-12-16.0/'
-TY={'segment':('transportation',['id','geometry','bbox','subtype','class','subclass','names','road_flags','access_restrictions','level_rules','speed_limits','connectors']),
+TY={'segment':('transportation',['id','geometry','bbox','subtype','class','subclass','names','road_flags','access_restrictions','level_rules','speed_limits','connectors','sources','width_rules','destinations','routes']),
  'infrastructure':('base',['id','geometry','bbox','subtype','class']),'water':('base',['id','geometry','bbox','subtype','class']),'land':('base',['id','geometry','bbox','subtype','class']),'land_use':('base',['id','geometry','bbox','subtype','class']),
  'building':('buildings',['id','geometry','bbox','names','height','num_floors','class','subtype']),'division_area':('divisions',['id','geometry','bbox','subtype','names','class'])}
 def main(out,dry,ty):

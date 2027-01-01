@@ -16,6 +16,27 @@ def rd(f): return pq_.read_table(f'{RAW}/{f}.parquet').to_pylist()
 CITY=next(proj(shapely.from_wkb(d['geometry'])) for d in rd('division_area') if d['subtype']=='region' and d['class']=='land' and d['names']['primary']=='부산광역시')
 DOM=CITY.simplify(20).buffer(700).simplify(20);pickle.dump(DOM,open(RAW+'/dom.pkl','wb'));shapely.prepare(DOM)
 SEG=rd('segment')
+import json,re
+TG=json.load(open(RAW+'/osm_tags.json')) if os.path.exists(RAW+'/osm_tags.json') else {} # 실제 차로 수·차로별 방향·이정표
+ROM={'Gimhae Bridge':'김해교','Br. Jwasuyeong':'좌수영교','冬栢路':'동백로','Songjeonghaebyeongil':'송정해변길','Jwadongsunhwan-ro':'좌동순환로','Busandaegyo Bridge':'부산대교','Noksansaneop-daero':'녹산산업대로','Cheyukgongwon-ro':'체육공원로','釜山大学路':'부산대학로','Geumjeongno':'금정로','Gaejwa-ro':'개좌로','Singman-ro':'식만로','太宗路':'태종로','海洋路':'해양로','Songjeongno':'송정로','機張大路':'기장대로','Γέφυρα Νάμχανγκ':'남항대교','Bugok Bridge':'부곡교','Sinjeong Bridge':'신정교'}
+def knm(a,tg): # 한글 이름을 먼저, 없으면 로마자 이름은 비움
+    b=tg.get('name','');h=lambda x:re.search('[가-힣]',x)
+    return a if h(a) else b if h(b) else ROM.get(a,'')
+def tagof(p,u,v): # 이 구간에 가장 길게 걸친 OSM 길의 태그
+    b=(0,{})
+    for q in p['sources'] or []:
+        m=re.match(r'w(\d+)',q['record_id'] or '')
+        if m and m[1] in TG: a,c=q['between'] or (0,1);o=min(v,c)-max(u,a);b=max(b,(o,TG[m[1]]),key=lambda x:x[0])
+    return b[1]
+TURN={'left':1,'slight_left':1,'sharp_left':1,'reverse':1,'through':2,'none':2,'':2,'merge_to_left':2,'merge_to_right':2,'right':4,'slight_right':4,'sharp_right':4}
+def lanes(t,one):
+    num=lambda k:int(re.match(r'\d+',t[k])[0]) if re.match(r'\d+',t.get(k,'')) else 0
+    f,n=num('lanes:forward'),num('lanes')
+    if one: n0=n
+    else: n0=min(f,num('lanes:backward')) or n//2 or (1 if n else 0)
+    tl=t.get('turn:lanes') if one else None;q=None
+    if tl: q=[sum({TURN.get(x,2) for x in a.replace(':',';').split(';')}) for a in tl.split('|')];n0=n0 or len(q);q=q if len(q)==n0 else None
+    return n0,tuple(q) if q else None
 CM={'motorway':'trunk','primary':'secondary'}   # 게임에서는 고속도로를 trunk, 큰길을 secondary로 다룬다
 MAIN={'trunk','secondary','tertiary'}; ALL=MAIN|{'residential','unclassified','living_street','service'}
 SPD={'trunk':80,'secondary':50,'tertiary':50,'residential':30,'unclassified':30,'living_street':20,'service':20}
@@ -48,12 +69,14 @@ for p in SEG:
     sp=[(r['max_speed'] or {}).get('value') for r in p['speed_limits'] or []]; sp=[x for x in sp if x]
     cs=sorted((k['at']*L,k['connector_id']) for k in p['connectors'])
     lk=p['subclass']=='link'
+    rf=next((r['ref'] for r in p['routes'] or [] if r.get('ref')),'')
     for (u,nu),(v,nv) in zip(cs,cs[1:]):
         if v-u<.3: continue
         q=cut(pts,cum,u,v)
         if not DOM.contains(Point(q[len(q)//2])): continue
         sh=lambda R:[[max(0,x[0]-u),min(v,x[1])-u] for x in R if x[1]>u+.5 and x[0]<v-.5]
-        edges.append(dict(a=nu,b=nv,pts=q,dir=d,cls=c,c0=c0,link=lk,name=(p['names'] or {}).get('primary') or '',spd=max(sp) if sp else 40 if lk else 100 if c0=='motorway' else 60 if c0=='primary' else SPD[c],
+        tg=tagof(p,(u+.01)/L,(v-.01)/L);n0,tl=lanes(tg,d!=0)
+        edges.append(dict(n0=n0,tl=tl,ref=tg.get('ref','').split(';')[0],dst=tg.get('destination',''),a=nu,b=nv,pts=q,dir=d,cls=c,c0=c0,link=lk,name=knm((p['names'] or {}).get('primary') or '',tg),spd=max(sp) if sp else 40 if lk else 100 if c0=='motorway' else 60 if c0=='primary' else SPD[c],
                lv=[(k,sh([r])[0]) for k,r in lv if sh([r])],br=sh(br),tn=sh(tn)))
 log('raw edges',len(edges))
 def adj():
@@ -94,7 +117,7 @@ def turnback():
         h=max(14,math.dist(P0,P1)*.7);pts=[tuple((1-t)**3*P0[i]+3*t*(1-t)**2*(P0[i]+u[i]*h)+3*t*t*(1-t)*(P1[i]+v[i]*h)+t**3*P1[i] for i in(0,1)) for t in np.linspace(0,1,13)];L=LineString(pts).length
         end=lambda e,n,key:[r for r in e[key] if (r[0]<2 if e['a']==n else r[1]>LineString(e['pts']).length-2)]
         le=[(q,r) for q,r in ea['lv'] if q>0 and end({**ea,'x':[r]},a,'x')]
-        edges.append(dict(a=a,b=b,pts=pts,dir=1,cls=ea['cls'],c0=ea['c0'],link=True,name='',spd=20,lv=[(q,[0,L]) for q,_ in le[:1]],br=[[0,L]] if end(ea,a,'br') else [],tn=[[0,L]] if end(ea,a,'tn') or end(eb,b,'tn') else []));k+=1
+        edges.append(dict(n0=1,tl=None,ref='',dst='',a=a,b=b,pts=pts,dir=1,cls=ea['cls'],c0=ea['c0'],link=True,name='',spd=20,lv=[(q,[0,L]) for q,_ in le[:1]],br=[[0,L]] if end(ea,a,'br') else [],tn=[[0,L]] if end(ea,a,'tn') or end(eb,b,'tn') else []));k+=1
     log('sinks',len(snk),'sources',len(src),'turnbacks',k)
 turnback();scc()
 # 막다른 작은 진입로(service)는 뺀다
@@ -119,7 +142,7 @@ for n in list(A):
     I_=[j for j in A[n] if j not in gone]
     if len(I_)!=2 or I_[0]==I_[1]: continue
     e,f=edges[I_[0]],edges[I_[1]]
-    if not(plain(e) and plain(f)) or any(e[k]!=f[k] for k in('cls','link','name','dir')) or (e['a']==e['b']) or (f['a']==f['b']): continue
+    if not(plain(e) and plain(f)) or any(e[k]!=f[k] for k in('cls','link','name','dir','n0','tl','dst')) or (e['a']==e['b']) or (f['a']==f['b']): continue
     if e['dir']:
         if e['b']!=n: e,f=f,e;I_=I_[::-1]
         if e['b']!=n or f['a']!=n: continue
@@ -144,36 +167,214 @@ def smooth(p,R):
     r.append(p[-1]);return r
 for e in edges: e['pts']=smooth(e['pts'],{'trunk':160,'secondary':90,'tertiary':60}.get(e['cls'],16) if not e['link'] else 40)
 A=adj()
-# ---------- widths
-LW=3.2
-for e in edges:
-    c=e['cls'];o=e['dir']
-    if e['link']: n,w=(1,5.5)
-    elif c=='trunk': n=3
-    elif c=='secondary': n=3 if o else 2
-    elif c=='tertiary': n=2 if o else 1
-    else: n=1
-    if not e['link']:
-        if c in MAIN: w=(n*LW+1.2) if o else (2*n*LW+1.4)
-        else: w={'residential':6.6,'unclassified':6.6,'living_street':5,'service':4.6}[c]
+# ---------- 차로 수와 폭
+LWC={'motorway':3.5,'trunk':3.4,'primary':3.3,'secondary':3.25,'tertiary':3.1}
+# 지도에 차로 수가 없는 큰길: 같은 이름의 가까운 구간을 따르고, 그것도 없으면 알려진 차로 수나 길 등급으로 정한다
+KN={'광안대로':4,'번영로':2,'동서고가로':2,'수영로':4,'가야대로':4,'해운대로':4,'중앙대로':4,'충렬대로':3,'낙동대로':3,'강변대로':3,'부산항대교':3,'남항대교':3,'을숙도대교':3,'신선대고가교':2}
+DEF={('motorway',1):2,('trunk',1):2,('primary',1):3,('primary',0):2,('secondary',1):3,('secondary',0):2,('tertiary',1):2,('tertiary',0):1,('motorway',0):1,('trunk',0):2}
+L=[LineString(e['pts']) for e in edges];Lm=[l.length for l in L];L00=Lm[:]
+big=[i for i,e in enumerate(edges) if e['cls'] in MAIN and not e['link']];bs=set(big);src=C.Counter()
+best={};pq=[]
+for i in big:
+    if edges[i]['n0']: best[i]=(0,edges[i]['n0']);pq.append((0,i,edges[i]['n0']))
+heapq.heapify(pq)
+while pq:
+    d,i,n=heapq.heappop(pq)
+    if d>best[i][0]: continue
+    for m in(edges[i]['a'],edges[i]['b']):
+        for j in A[m]:
+            if j not in bs or edges[j]['n0'] or edges[j]['name']!=edges[i]['name'] or not edges[i]['name'] or bool(edges[j]['dir'])!=bool(edges[i]['dir']): continue
+            v=d+Lm[j]
+            if v<1500 and v<best.get(j,(1e9,0))[0]: best[j]=(v,n);heapq.heappush(pq,(v,j,n))
+BLD=[proj(shapely.from_wkb(b)) for b in pq_.read_table(RAW+'/building.parquet',columns=['geometry'])['geometry'].to_pylist()];bt=STRtree(BLD)
+def room(i): # 양옆 건물까지 거리
+    l=L[i];q=[l.interpolate(f,normalized=True) for f in(.15,.3,.5,.7,.85)];r=[]
+    for p_ in q: k=bt.query_nearest(p_,max_distance=30);r.append(BLD[k[0]].distance(p_) if len(k) else 30)
+    return sorted(r)[1]
+for i,e in enumerate(edges):
+    o=1 if e['dir'] else 0;c0=e['c0'] if (e['c0'],o) in DEF else e['cls']
+    if i in bs:
+        kn=next((v for k,v in KN.items() if k==e['name']),0);n=e['n0'] or best.get(i,(0,0))[1] or kn or DEF[c0,o];src['태그' if e['n0'] else '이어서' if i in best else '이름' if kn else '등급']+=Lm[i]/1000
+        n=min(n,6);lw=LWC[c0]
+        if not e['n0']: # 추정한 차로 수가 건물 사이에 안 들어가면 줄인다
+            r=room(i)
+            while n>1 and (n*lw+.8 if o else 2*n*lw+1.2)/2>r-.8: n-=1
+        w=n*lw+.8 if o else 2*n*lw+1.2
+    elif e['link']: n=min(3,e['n0'] or 1);w=n*3.4+.8+(1.3 if n==1 else 0) if o else 7.4
+    else: n=1;w={'residential':6.6,'unclassified':6.6,'living_street':5,'service':4.6}.get(e['cls'],6.6)
     e['n'],e['w']=n,w
-L=[LineString(e['pts']) for e in edges]; tr=STRtree(L)
+log('lane source km',{k:round(v) for k,v in src.items()})
 def hd(e,i=None):
     p=e['pts'];return math.atan2(p[-1][1]-p[0][1],p[-1][0]-p[0][0])
-narrow=0
-for i,e in enumerate(edges):
-    if e['dir'] and e['cls'] in MAIN and not e['link']:
-        m=L[i].interpolate(.5,normalized=True); best=99
-        for j in tr.query(m.buffer(16)):
-            f=edges[j]
-            if j==i or not f['dir'] or f['link'] or f['cls'] not in MAIN or f['name']!=e['name']: continue
-            if math.cos(hd(e)-hd(f))<-.8 and L[j].distance(m)>1: best=min(best,L[j].distance(m))
-        if best<e['w']+.4 and not(e['cls']=='trunk' and any(k for k,_ in e['lv'])):
-            narrow+=1; n=e['n']
-            while n>1 and n*3.0+.6>best: n-=1
-            e['n']=n; e['w']=max(min(e['w'],best-.2),n*2.9+.5,3.6)
-log('narrowed',narrow)
-
+# ---------- 일방통행 큰길을 한 줄로 잇는다
+def hat(i,end): # 끝에서 길이 향하는 각도(진행 방향)
+    l=L[i];D=min(20,Lm[i]*.6);a,b=(l.interpolate(Lm[i]-D),l.interpolate(Lm[i])) if end else (l.interpolate(0),l.interpolate(D));return math.atan2(b.y-a.y,b.x-a.x)
+def ecl(e): return {'trunk':0}.get(e['cls'],1)
+nx,pv={},{}
+for n in A:
+    I=[i for i in A[n] if i in bs and edges[i]['dir'] and edges[i]['b']==n];O=[i for i in A[n] if i in bs and edges[i]['dir'] and edges[i]['a']==n];cd=[]
+    for i in I:
+        for j in O:
+            c=math.cos(hat(i,1)-hat(j,0))
+            if c>.8: cd.append((c+(edges[i]['name']==edges[j]['name'])*.15+(edges[i]['cls']==edges[j]['cls'])*.15+.02*min(edges[i]['n'],edges[j]['n']),i,j))
+    for c,i,j in sorted(cd,reverse=True):
+        if i not in nx and j not in pv: nx[i]=j;pv[j]=i
+def shortn():
+    """60 m도 안 되는 구간만 차로 수가 튀면 앞뒤에 맞춘다"""
+    k=0
+    for i in big:
+        if i in nx and i in pv and Lm[i]<60 and edges[nx[i]]['n']==edges[pv[i]]['n']!=edges[i]['n'] and not edges[i]['tl']: edges[i]['n']=edges[nx[i]]['n'];edges[i]['w']=edges[nx[i]]['w'];k+=1
+    return k
+log('short lane jumps',shortn(),shortn())
+def lvl(e,d):
+    for k,r in e['lv']:
+        if r[0]-.1<=d<=r[1]+.1: return k
+    return 0
+def side_at(n,i): # 이 점에서 갈라지거나 합쳐지는 연결로(대략 나란한 것)
+    e=edges[i];h=hat(i,e['b']==n);r=[]
+    for j in A[n]:
+        f=edges[j]
+        if j==i or not f['dir'] or j in(nx.get(i),pv.get(i)): continue
+        if (f['b']==n)==(e['b']==n) or True:
+            if math.cos(hat(j,f['b']==n)-h)>.72: r.append(j)
+    return r
+cross=lambda n,i:sum(1 for j in A[n] if j in bs and abs(math.sin(hat(j,edges[j]['b']==n)-hat(i,edges[i]['b']==n)))>.5)
+tr=STRtree(L)
+OF={} # 길마다 (거리, 옆으로 옮길 양): 오른쪽이 +
+ALN={}
+for i in big:
+    if not edges[i]['dir']: continue
+    a=b=0
+    if i in pv: a=(edges[i]['w']-edges[pv[i]]['w'])/4
+    if i in nx: b=-(edges[nx[i]]['w']-edges[i]['w'])/4
+    ALN[i]=(a,b)
+def par(i,d,p,h): # 이 점에서 왼쪽·같은 쪽에 너무 가까운 길: 모자란 거리
+    e=edges[i];need_=0;lv=lvl(e,d);R=20
+    for j in tr.query(p.buffer(R)):
+        f=edges[j]
+        if j==i or j not in bs or not f['dir'] or j in(nx.get(i),pv.get(i)): continue
+        g=L[j];s_=g.project(p);q=g.interpolate(s_)
+        if q.distance(p)>R or not(0<s_<Lm[j]) and q.distance(p)>6: continue
+        if lvl(f,s_)!=lv: continue
+        a0,b0=g.interpolate(max(0,s_-2)),g.interpolate(min(Lm[j],s_+2));c=math.cos(math.atan2(b0.y-a0.y,b0.x-a0.x)-h)
+        y=-((q.x-p.x)*-math.sin(h)+(q.y-p.y)*math.cos(h)) # 상대가 왼쪽이면 +
+        W=(e['w']+f['w'])/2+.7
+        if c<-.8 and y>-3: need_=max(need_,min((W-y)/2,W/2))
+        elif c>.8 and y>.8 and not(j in nx or j in pv) : pass
+        elif c>.8 and y>1 and f['a'] not in(e['a'],e['b']) and f['b'] not in(e['a'],e['b']): need_=max(need_,min(W-y,4))
+    return max(0,need_)
+heads=[i for i in big if edges[i]['dir'] and i not in pv];seen=set();CH=[]
+for h in heads+[i for i in big if edges[i]['dir']]:
+    if h in seen: continue
+    c=[];i=h
+    while i is not None and i not in seen: seen.add(i);c.append(i);i=nx.get(i)
+    CH.append(c)
+def dens_(l,step=6):
+    D=l.length;cs=[l.project(Point(c)) for c in l.coords[1:-1]] if len(l.coords)<400 else [];return np.unique(np.round(np.r_[np.linspace(0,D,max(2,int(D/step)+1)),cs],2))
+def shiftline(l,ds,of):
+    P=[]
+    for d,o in zip(ds,of):
+        p=l.interpolate(d);a,b=l.interpolate(max(0,d-1.5)),l.interpolate(min(l.length,d+1.5));t=math.dist((a.x,a.y),(b.x,b.y)) or 1;P.append((p.x-(b.y-a.y)/t*o,p.y+(b.x-a.x)/t*o))
+    return P
+SH=0
+for c in CH:
+    S=[];D0=0;ix=[]
+    for i in c:
+        ds=dens_(L[i]);v=[]
+        for d in ds:
+            p=L[i].interpolate(d);a,b=L[i].interpolate(max(0,d-2)),L[i].interpolate(min(Lm[i],d+2));v.append(par(i,d,p,math.atan2(b.y-a.y,b.x-a.x)))
+        ix.append((i,ds,len(S)));S+=[(D0+d,x) for d,x in zip(ds,v)];D0+=Lm[i]
+    X_=np.array([q[0] for q in S]);V=np.array([q[1] for q in S],float)
+    for o in(range(1,len(V)),range(len(V)-2,-1,-1)): # 1:18보다 급하게 옆으로 가지 않는다
+        st=1 if isinstance(o,range) and o.step>0 else -1
+        for k in o: V[k]=max(V[k],V[k-st]-abs(X_[k]-X_[k-st])/18)
+    if len(V)>4: V=np.array([V[max(0,k-3):k+4].mean() for k in range(len(V))]) if V.max()>0 else V
+    for i,ds,o in ix:
+        v=V[o:o+len(ds)].copy();a,b=ALN[i];D=Lm[i];Lt=min(D/2,90)
+        v+=a*np.clip(1-ds/Lt,0,1)+b*np.clip(1-(D-ds)/Lt,0,1) if D>40 else a+(b-a)*ds/max(D,.1)
+        if np.abs(v).max()>.05: edges[i]['pts']=shiftline(L[i],ds,v);SH+=1
+for i in big: L[i]=LineString(edges[i]['pts']);Lm[i]=L[i].length
+log('shifted',SH,'chains',len(CH))
+# ---------- 연결로: 본선 오른쪽(왼쪽) 차로 옆에 나란히 붙었다가 떨어지게 한다
+def follow(i,fwd,lim=260): # 본선을 점에서 멀어지며 잇는다. 첫 점이 분기점
+    P=[];W=[];D=0
+    while i is not None and D<lim:
+        p=edges[i]['pts'] if fwd else edges[i]['pts'][::-1];P+=p if not P else p[1:];W+=[edges[i]['w']]*(len(p) if not W else len(p)-1);D+=Lm[i];i=(nx if fwd else pv).get(i)
+    return P,W
+nm_=0;BR=[]
+for n in A:
+    for div in(True,False): # 갈라짐 / 합쳐짐
+        M=[i for i in A[n] if i in bs and (edges[i]['a']==n if div else edges[i]['b']==n) and edges[i]['dir'] and (i in pv if div else i in nx)]
+        two=False
+        if not M: # 양방향 길에 붙는 연결로
+            T_=[i for i in A[n] if i in bs and not edges[i]['dir']]
+            if len(T_)<2: continue
+            two=True
+        K=[j for j in A[n] if edges[j]['dir'] and edges[j]['cls'] in MAIN and (edges[j]['a']==n if div else edges[j]['b']==n) and j not in M and (edges[j]['link'] or not (j in pv if div else j in nx))]
+        if not K: continue
+        for j in K:
+            hj=hat(j,not div);cand=[]
+            if two:
+                for i in T_:
+                    fw=edges[i]['a']==n;h=hat(i,not fw)+(0 if fw else math.pi);h=h if div else h+math.pi;cand.append((math.cos(h-hj),i,fw))
+            else: cand=[(math.cos(hat(i,not div)-hj),i,div) for i in M]
+            c,i,fw=max(cand)
+            if c<.72: continue
+            if two: Pm=edges[i]['pts'] if fw else edges[i]['pts'][::-1];W=[edges[i]['w']]*len(Pm)
+            else: Pm,W=follow(i,div)
+            if len(Pm)<2: continue
+            ml=LineString(Pm);mc=np.r_[0,np.cumsum([math.dist(a,b) for a,b in zip(Pm,Pm[1:])])]
+            e=edges[j];l=LineString(e['pts'] if div else e['pts'][::-1]);ds=dens_(l,4);ys=[];hs=[];ok=True
+            mainn=edges[i]['n'];other=edges[(pv if div else nx)[i]]['n'] if not two else mainn;keep=other>mainn # 본선 차로가 줄면서 갈라지면 그 차로가 그대로 연결로가 된다
+            for d in ds:
+                p=l.interpolate(d);s_=ml.project(p)
+                if d>1 and s_>=ml.length-.5: ys.append(99);hs.append(None);continue
+                q=ml.interpolate(s_);a,b=ml.interpolate(max(0,s_-2)),ml.interpolate(min(ml.length,s_+2));t=math.dist((a.x,a.y),(b.x,b.y)) or 1;u=((b.x-a.x)/t,(b.y-a.y)/t)
+                y=(p.x-q.x)*-u[1]+(p.y-q.y)*u[0];ys.append(y);hs.append((q,u,float(np.interp(s_,mc,W))))
+            # 어느 쪽으로 갈라지는가(멀어지며 본 좌우)
+            far=next((y for d,y in zip(ds,ys) if 25<d and abs(y)>2.5),None)
+            if far is None: far=next((y for y in reversed(ys) if y!=99),0)
+            sg=1 if far>0 else -1;right=(sg>0)==div
+            if two and not right: continue
+            NP=[];on=True;tl=min(55,l.length*.6)
+            for d,y,h in zip(ds,ys,hs):
+                p=l.interpolate(d)
+                if on and h:
+                    full=(h[2]+e['w'])/2-.35;lo=full if keep else (h[2]-e['w'])/2+.0+(full-(h[2]-e['w'])/2)*min(1,d/tl)
+                    if d>150 and y*sg<lo-3: on=False
+                    yy=y*sg;t=(yy-lo)/1.2;v=lo if t<-1 else yy if t>1 else lo+1.2*(t+1)**2/4 # 부드러운 최댓값
+                    if yy>lo+1.2 and d>tl: on=False
+                    NP.append((h[0].x-h[1][1]*v*sg,h[0].y+h[1][0]*v*sg))
+                else: on=False;NP.append((p.x,p.y))
+            if not LineString(NP).is_valid: continue
+            NP=[q for k,q in enumerate(NP) if not k or math.dist(q,NP[k-1])>.3] if len(NP)>2 else NP
+            e['pts']=NP if div else NP[::-1];L[j]=LineString(e['pts']);Lm[j]=L[j].length;nm_+=1;BR.append((n,i,j,div,right,keep,two))
+for e in edges: e['pts']=list(shapely.simplify(LineString(e['pts']),.04).coords)
+# 길이가 바뀐 만큼 다리·터널 구간도 맞춘다
+L=[LineString(e['pts']) for e in edges];tr=STRtree(L)
+for e,l,o in zip(edges,L,L00):
+    k_=l.length/o
+    if abs(l.length-o)>.01: e['lv']=[(q,[r[0]*k_,r[1]*k_]) for q,r in e['lv']];e['br']=[[a*k_,b*k_] for a,b in e['br']];e['tn']=[[a*k_,b*k_] for a,b in e['tn']]
+log('ramps aligned',nm_,C.Counter((d,r,k) for _,_,_,d,r,k,_ in BR))
+# 폭이 바뀌는 곳: 넓은 쪽이 점점 좁아진다 (길, 끝 b인가, 폭 차이, 길이)
+brn={(n,d) for n,_,_,d,_,_,_ in BR};TP=[]
+for i in big:
+    e=edges[i]
+    for at_b in(0,1):
+        n=e['b'] if at_b else e['a'];nb=[j for j in A[n] if j in bs and j!=i]
+        if e['dir']:
+            f=(nx if at_b else pv).get(i)
+            if f is None or (n,bool(at_b)) in brn: continue
+        else:
+            nb=[j for j in nb if not edges[j]['dir'] and math.cos((hat(j,edges[j]['b']==n)+(0 if edges[j]['b']==n else math.pi))-(hat(i,e['b']==n)+(0 if e['b']==n else math.pi)))<-.8]
+            if len(nb)!=1: continue
+            f=nb[0]
+        if cross(n,i): continue
+        d=e['w']-edges[f]['w']
+        if d>.3: TP.append((i,at_b,round(d,2),round(min(45,Lm[i]*(.8 if Lm[i]<60 else .45)),1)))
+for e in edges: e['tp']=[]
+for i,b,d,l in TP: edges[i]['tp'].append((b,d,l))
+log('tapers',len(TP))
 # ---------- heights
 def lvl(e,d):
     for k,r in e['lv']:
@@ -215,6 +416,25 @@ for i in cand:
                 if k>kj and edges[j]['cls'] in MAIN and L[i].length>150: # 짧은 다리를 억지로 올리면 둔덕이 되므로 평지로 둔다
 
                     for dd in np.linspace(-edges[j]['w'],edges[j]['w'],15): need.append((i,min(max(d+dd,0),L[i].length),6.2*(k-max(kj,0))))
+# 고가가 잠깐 끊긴 것으로 적힌 곳은 땅까지 내려갔다 오지 않고 그대로 잇는다(아래 시내 도로와 만나는 점이나 터널이 있으면 그대로 둔다)
+byN=C.defaultdict(list);fill=0
+for i,d,h in need: byN[i].append((d,h))
+for c in CH:
+    if edges[c[0]]['cls']!='trunk': continue
+    Q=[];o=0;stop=[]
+    for i in c:
+        Q+=[(o+d,h) for d,h in byN[i]];e=edges[i]
+        for n,x in((e['a'],o),(e['b'],o+L[i].length)):
+            if any(edges[j]['cls']!='trunk' for j in A[n]): stop.append(x)
+        stop+=[o+x for r in e['tn'] for x in np.arange(r[0],r[1]+5,5)];o+=L[i].length
+    Q.sort()
+    for (a,h0),(b,h1) in zip(Q,Q[1:]):
+        if 12<b-a<(450 if min(h0,h1)>11 else 250) and min(h0,h1)>5 and not any(a-5<x<b+5 for x in stop):
+            o=0;fill+=1
+            for i in c:
+                for x in np.arange(max(a+3,o),min(b-3,o+L[i].length),3): need.append((i,x-o,h0+(h1-h0)*(x-a)/(b-a)))
+                o+=L[i].length
+log('deck gaps filled',fill)
 log('height targets',len(need))
 S=.055
 # node distances via dijkstra on heights (max-envelope)
@@ -299,7 +519,7 @@ for n in vid:
         for j in I_:
             if i==j or i not in act or math.cos(ang(edges[i],n)-ang(edges[j],n))<.75: continue
             p,a_=chain(i,n);q,b_=chain(j,n)
-            for k in range(len(p)):
+            for k in range(min(len(p),26)): # 갈라진 뒤 75 m까지만. 더 길게 묶으면 옆 땅길이 연결로와 고가를 끌어내린다
                 d=np.hypot(*(q-p[k]).T);m=int(d.argmin())
                 if d[m]>(a_[k][1]+b_[m][1])/2+.6: break
                 if a_[k][0]>=0 and a_[k][0]!=b_[m][0]: ties.add((a_[k][0],b_[m][0]))
@@ -382,6 +602,39 @@ for i,(ds,y) in DN.items():
     if i in PF and PF[i][1].max()>.05: d0,y0=PF[i];u=np.union1d(d0,ds);v=np.interp(u,ds,y);PF[i]=(u,np.interp(u,d0,y0)*(1-np.clip(v/1.5,0,1))-v) # 내려가는 곳에는 오르막의 꼬리를 남기지 않는다
     else: PF[i]=(ds,-y)
     act.add(i)
+# 고가에서 곧바로 터널로 내려가는 곳: 내리막이 S2를 넘지 않게, 높은 쪽을 그대로 두고 터널 쪽 바닥이 더 나중에 깊어지게 한다
+S2=.08;hn={};lock={}
+def yend(i,n): return PF[i][1][0] if edges[i]['a']==n else PF[i][1][-1]
+for i in DN:
+    for n in(edges[i]['a'],edges[i]['b']):
+        if n not in hn: hn[n]=max(yend(j,n) for j in A[n] if j in DN);lock[n]=any(j not in DN for j in A[n])
+pq=[]
+def up(n,h):
+    if not lock[n] and h>hn[n]+1e-3: hn[n]=h;heapq.heappush(pq,(-h,n))
+for i in DN:
+    u,y=PF[i]
+    for k in np.flatnonzero(y>.5): up(edges[i]['a'],y[k]-S2*u[k]);up(edges[i]['b'],y[k]-S2*(u[-1]-u[k]))
+    for n,o in((edges[i]['a'],edges[i]['b']),(edges[i]['b'],edges[i]['a'])):
+        if hn[n]>.5: up(o,hn[n]-S2*u[-1])
+while pq:
+    h,n=heapq.heappop(pq);h=-h
+    if h<hn[n]-1e-6: continue
+    for j in A[n]:
+        if j in DN: up(oth(edges[j],n),h-S2*L[j].length)
+ease=0
+for i in DN:
+    u,y=PF[i];a_,b_=edges[i]['a'],edges[i]['b'];src=np.flatnonzero(y>.5);env=np.full(len(u),-99.)
+    if len(src): env=(y[src][None]-S2*np.abs(u[:,None]-u[src][None])).max(1)
+    for n,d in((a_,u),(b_,u[-1]-u)):
+        if hn[n]>yend(i,n)+.01 or hn[n]>.5: env=np.maximum(env,hn[n]-S2*d)
+    for n,d in((a_,u),(b_,u[-1]-u)):
+        if lock[n]: env=np.minimum(env,hn[n]+.1*d)
+    z=np.maximum(y,env)
+    if (z-y).max()<.02: continue
+    ease+=1;g=np.arange(0,u[-1]+1.5,3.);g[-1]=u[-1];g=np.unique(g);z=np.interp(g,u,z);z0,z1=z[0],z[-1]
+    for _ in range(6): z[1:-1]=(z[:-2]+2*z[1:-1]+z[2:])/4
+    PF[i]=(g,z)
+log('tunnel ramps eased',ease)
 def rdp(ds,ys,xy,ty,tx):
     keep={0,len(ds)-1};st=[(0,len(ds)-1)]
     while st:
@@ -401,7 +654,8 @@ log('raised non-trunk',len(bad),bad.most_common(14))
 for i,e in enumerate(edges): e['L']=L[i]=LineString(e['pts']); e['hi']=max(map(abs,e['y']));e['low']=min(e['y'])<-.06
 # ---------- junctions / signals
 npos={}
-for e in edges: npos[e['a']]=e['pts'][0];npos[e['b']]=e['pts'][-1]
+for n in A: # 길마다 옆으로 옮겼으므로 끝점들의 가운데를 교차점으로 본다
+    q=[(e['pts'][0] if e['a']==n else e['pts'][-1]) for e in (edges[j] for j in A[n])];m=[x for x,j in zip(q,A[n]) if edges[j]['cls'] in MAIN and not edges[j]['link']] or q;npos[n]=(sum(x[0] for x in m)/len(m),sum(x[1] for x in m)/len(m))
 ny={}
 for e in edges: ny[e['a']]=e['y'][0];ny[e['b']]=e['y'][-1]
 def mainE(e): return e['cls'] in MAIN and e['hi']<.5
@@ -482,7 +736,7 @@ for ns in cl.values():
         j,at_b,ang,e=l
         others=[m[3]['w'] for m,b in zip(legs,ax) if b!=a]
         inc=at_b or e['dir']==0
-        off=min(max(others)/2+6 if others else 8, e['L'].length*.6)
+        off=min(max(others)/2+7.5 if others else 9, e['L'].length*.6)
         # push stop line back until clear of crossing roads
         ln=e['L'] if not at_b else LineString(e['pts'][::-1])
         cross_l=[m[3] for m,b in zip(legs,ax) if b!=a]
@@ -493,10 +747,10 @@ for ns in cl.values():
             inn=[(edges[q],0) for n in ns for q in A[n] if edges[q]['a'] in ns and edges[q]['b'] in ns]
             def crs(m,b2):
                 h_=dir_at(m,b2,0,20);return abs(math.sin(h_-ang))>.5
-            pv=unary_union([m['L'].buffer(m['w']/2+1.6,cap_style='flat') for m,b2 in [(l_[3],l_[1]) for l_ in legs if l_[0]!=j and not l_[3]['link']]+inn if m is not e and m['hi']<.5 and crs(m,b2)])
+            pvr_=unary_union([m['L'].buffer(m['w']/2+2.6,cap_style='flat') for m,b2 in [(l_[3],l_[1]) for l_ in legs if l_[0]!=j and not l_[3]['link']]+inn if m is not e and m['hi']<.5 and crs(m,b2)])
             lim_=min(46,e['L'].length*.72)
             def zeb(o): return shapely.ops.substring(ln,max(0,o-6.2),o).buffer(e['w']/2-.2,cap_style='flat')
-            while off<lim_ and not pv.is_empty and zeb(off).intersects(pv): off+=.75
+            while off<lim_ and not pvr_.is_empty and zeb(off).intersects(pvr_): off+=.75
         PUSH.append((sid,round(off0_,1),round(off,1)))
         if inc:
             rel=lambda m:(m[2]-ang-math.pi+3*math.pi)%(2*math.pi)-math.pi
@@ -526,6 +780,8 @@ for ns in cl.values():
                 for q in range(nl): ln_[q]=1 if q<min((nl+1)//2,lt_) else 4
             else: ln_=[mv]*nl
             if mv==1: ln_=[1]*nl
+            tl_=e.get('tl') # 지도에 차로별 방향이 적혀 있으면 그대로 따른다
+            if tl_ and len(tl_)==nl and all(x&mv for x in tl_): ln_=[x&mv for x in tl_]
             ap.append((j,at_b,int(a),off,mv,sum(m<<(3*q) for q,m in enumerate(ln_)),bay))
             if bay: e.setdefault('bay',[]).append([at_b,off])
             e.setdefault('lm',[]).append((at_b,off,ln_,bay))
@@ -567,9 +823,58 @@ def dens(e):
         for q in np.linspace(off+lb,off+lb+lt,8): r.add(round(e['L'].length-q if at_b else q,2))
     return sorted(x for x in r if 0<x<e['L'].length)
 log('bays',sum(len(e['bay']) for e in edges))
-for e in edges: e['lw']=e['w']/2 if e['dir']==0 else e['w']
+# ---------- 도시고속도로·고가의 이정표와 노면 글자: 갈림길마다 앞쪽 본선에 놓는다
+def walkto(j): # 연결로가 닿는 큰길 이름
+    e=edges[j];dst=e['dst'];D=0;seen=set();i=j;fb=None
+    while D<3000 and i not in seen:
+        seen.add(i);e=edges[i];D+=L[i].length;dst=dst or e['dst']
+        if not e['link'] and e['cls'] in MAIN and re.search('[가-힣]',e['name']):
+            r=(dst,e['name'],e['ref'],e['cls']=='trunk')
+            if not re.search('(터널|고가도로|고가로|지하차도|지하도로)$',e['name']): return r
+            fb=fb or r
+        n=e['b'] if e['dir'] else (e['b'] if e['a'] in(edges[j]['b'],) else e['a']);o=[k for k in A[n] if k not in seen and edges[k]['cls'] in MAIN and (not edges[k]['dir'] or edges[k]['a']==n)]
+        if not o: break
+        h=hat(i,1);i=max(o,key=lambda k:(edges[k]['cls']=='trunk' and not edges[k]['link'],math.cos(hat(k,edges[k]['a']!=n)+(0 if edges[k]['a']==n else math.pi)-h)))
+    return fb or (dst,'','',False)
+def back(i,d): # 본선을 d만큼 거슬러 간 (길, 거리)
+    while i is not None:
+        if d<=L[i].length: return i,L[i].length-d
+        d-=L[i].length;i=pv.get(i)
+def shortname(s): return re.sub(r'(고속도로|대로|로|고가교|대교)$','',s) if len(s)>3 else s
+SIGN=[];PAINT=[];GUIDE=[];usedm=C.defaultdict(list)
+for n,i,j,div,right,keep,two in BR:
+    if not div or two or i not in pv: continue
+    m=pv[i];e=edges[m]
+    if e['cls']!='trunk': continue
+    dst,nm,rf,ex=walkto(j);T=[t for t in re.split('[;,]',dst) if re.search('[가-힣]',t)][:2] or ([nm] if nm else [])
+    thru=edges[i]['name'] or e['name']
+    T=list(dict.fromkeys(re.sub(r'(대로|로)\s*\d+(번?[가나다라]?길|번길)$',r'\1',t) for t in T)) # 골목 이름 대신 큰길 이름
+    T=[t for t in T if t!=thru]
+    if not T: continue
+    hw=e['c0']=='motorway' or ex or e['cls']=='trunk'
+    b=back(m,8)
+    if b: SIGN.append((*b,'fork',T,rf if re.fullmatch(r'\d+',rf or '') else '',thru if re.search('[가-힣]',thru) else '',e['ref'] if re.fullmatch(r'\d+',e['ref']) else '',int(right)))
+    for d in(1000,500,250):
+        b=back(m,d)
+        if b and edges[b[0]]['cls']=='trunk' and all(abs(x-b[1])>90 for x in usedm[b[0]]): usedm[b[0]].append(b[1]);SIGN.append((*b,'exit',T,rf if re.fullmatch(r'\d+',rf or '') else '',d,'',int(right)));
+    t=shortname(T[0])
+    for d in(60,140):
+        b=back(m,d)
+        if b: PAINT.append((*b,'lane',t[:4] if len(t)<5 else '',int(right)))
+    GUIDE.append((m,j,int(right)))
+sp=0
+for c in CH: # 속도 제한 숫자: 도시고속도로는 700 m, 시내 큰길은 450 m마다
+    D=150
+    for i in c:
+        e=edges[i];g=700 if e['cls']=='trunk' else 450
+        while D<L[i].length:
+            if 12<D<L[i].length-12: PAINT.append((i,D,'speed',str(e['spd']),1));sp+=1
+            D+=g
+        D-=L[i].length
+log('signs',len(SIGN),'paint',len(PAINT),'speed',sp,[x for x in SIGN if x[2]=='fork'][:6])
+for e in edges: e['lw']=e['w']/2 if e['dir']==0 else (e['w']-.8)/e['n']
 for e in edges:
-    if e['cls'] in MAIN: e['lw']=(e['w']-(.8 if e['dir'] else 1.2))/(e['n'] if e['dir'] else 2*e['n'])
-    for k in('lv','br','tn','c0'): e.pop(k,None)
-pickle.dump(dict(edges=edges,sigs=sigs,SL=SL,NC=NC,XW=XW,WZ=WZ,nodes=list(A),npos=npos,ny=ny),open(RAW+'/net.pkl','wb'))
+    if e['cls'] in MAIN and not e['link']: e['lw']=(e['w']-(.8 if e['dir'] else 1.2))/(e['n'] if e['dir'] else 2*e['n'])
+    for k in('lv','br','tn','n0'): e.pop(k,None)
+pickle.dump(dict(SIGN=SIGN,PAINT=PAINT,GUIDE=GUIDE,BR=BR,edges=edges,sigs=sigs,SL=SL,NC=NC,XW=XW,WZ=WZ,nodes=list(A),npos=npos,ny=ny),open(RAW+'/net.pkl','wb'))
 log('saved',len(edges),'edges',sum(len(e['pts']) for e in edges),'points',len(sigs),'signals')
