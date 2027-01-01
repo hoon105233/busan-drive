@@ -2,7 +2,7 @@
 export const ACTS = [
   ['운전', [['up', '가속', 'ArrowUp', 'KeyW'], ['dn', '브레이크', 'ArrowDown', 'KeyS'], ['lt', '핸들 왼쪽', 'ArrowLeft', 'KeyA'], ['rt', '핸들 오른쪽', 'ArrowRight', 'KeyD'], ['engine', '시동', 'KeyE'], ['gup', '기어 업', 'ShiftLeft', 'ShiftRight'], ['gdn', '기어 다운', 'KeyQ'], ['gP', '기어 P', 'Digit1'], ['gR', '기어 R', 'Digit2'], ['gN', '기어 N', 'Digit3'], ['gD', '기어 D', 'Digit4'], ['hand', '주차 브레이크', 'Space'], ['eb', '엔진 브레이크', 'KeyB'], ['cruise', '크루즈 컨트롤', 'KeyT'], ['belt', '안전띠 (시험)', 'KeyV']]],
   ['등화와 소리', [['left', '왼쪽 방향지시등', 'BracketLeft'], ['right', '오른쪽 방향지시등', 'BracketRight'], ['haz', '비상등', 'KeyF'], ['light', '전조등', 'KeyL'], ['high', '상향등', 'KeyK'], ['flash', '하이빔 (누르는 동안)', 'KeyJ'], ['horn', '경적', 'KeyH'], ['wiper', '와이퍼', 'KeyP']]],
-  ['화면', [['cam', '시점 바꾸기', 'KeyC'], ['ll', '왼쪽 보기', 'KeyZ'], ['lr', '오른쪽 보기', 'KeyX'], ['disp', '계기판 정보', 'KeyI'], ['topv', '위에서 보기 (시험·주차)', 'KeyY'], ['road', '도로로 돌아가기', 'KeyR'], ['mirror', '거울 고르기', 'KeyG']]],
+  ['화면', [['cam', '시점 바꾸기', 'KeyC'], ['ll', '왼쪽 보기', 'KeyZ'], ['lr', '오른쪽 보기', 'KeyX'], ['disp', '계기판 정보', 'KeyI'], ['topv', '위에서 보기 (시험·주차)', 'KeyY'], ['road', '도로로 돌아가기', 'KeyR'], ['mirror', '거울 고르기', 'KeyG'], ['atlas', '전체 지도', 'KeyM']]],
   ['거울을 고른 동안', [['mi', '거울 위로', 'KeyI'], ['mk', '거울 아래로', 'KeyK'], ['mj', '거울 왼쪽', 'KeyJ'], ['ml', '거울 오른쪽', 'KeyL']]],
 ];
 const ALL = ACTS.flatMap(([, l]) => l), MIR = new Set(['mi', 'mk', 'mj', 'ml']);

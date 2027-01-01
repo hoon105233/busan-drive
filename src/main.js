@@ -8,9 +8,9 @@ import { buildStreet, signTex, numTex, noiseTex } from './street.js';
 import { drawGauge, MiniMap, Sound } from './hud.js';
 import { ExamMode } from './exam-ui.js';
 import { Keys } from './keys.js';
+import { MapView, paintLand, toXZ } from './mapview.js';
 
 const $ = (s) => document.querySelector(s), $$ = (s) => [...document.querySelectorAll(s)];
-const LON0 = 129.1415, LAT0 = 35.1535, KX = 111320 * Math.cos(LAT0 * Math.PI / 180) * 1.0012, KY = 110950;
 const SPOTS = [
   { n: '광안리 해변', d: '광안대교를 보며 해변로 달리기', at: [129.1176, 35.1518], road: '광안해변로', h: 30 },
   { n: '광안대교', d: '바다 위 복층 다리, 해운대 방향', at: [129.1215, 35.1405], road: '광안대로', h: 40 },
@@ -80,11 +80,18 @@ function place(x, z, want, heading, y) {
     for (let s = 12; s < e.len - 8; s += 8) { roads.at(e, s, o); const d = Math.hypot(o.x - x, o.z - z); for (const dir of e.dir ? [1] : [1, -1]) { const th = Math.atan2(o.dx * dir, -o.dz * dir), q = heading === undefined ? 0 : (1 - Math.cos(th - heading)) * 80; if (d + q < bd) { bd = d + q; b = { e, s, dir, th }; } } } }
   if (!b) return false; roads.at(b.e, b.s, o); const l = roads.laneOff(b.e, b.e.lanes - 1), dx = o.dx * b.dir, dz = o.dz * b.dir; car.reset(o.x - dz * l, o.y, o.z + dx * l, b.th); return true;
 }
-function goSpot() { const s = SPOTS[S.spot], x = (s.at[0] - LON0) * KX, z = -(s.at[1] - LAT0) * KY; place(x, z, s.road, s.h * Math.PI / 180) || place(x, z, '', s.h * Math.PI / 180); }
+function goSpot() { const s = SPOTS[S.spot], [x, z] = toXZ(...s.at); place(x, z, s.road, s.h * Math.PI / 180) || place(x, z, '', s.h * Math.PI / 180); }
+/** 전체 지도에서 찍은 도로 위에 차를 놓는다 */
+function placePin(p) { const e = p.e, s = Math.max(8, Math.min(e.len - 8, p.s)), o = {}; roads.at(e, s, o); const l = roads.laneOff(e, e.lanes - 1); car.reset(o.x - o.dz * l, o.y, o.z + o.dx * l, Math.atan2(o.dx, -o.dz)); }
+let atlas = null, from = 'menu';
+function openAtlas() { if (!W || X.on) return; from = mode; mode = 'map'; K.stop(); K.down.clear(); st.horn = false; tp.thr = tp.brk = 0; tw.id = drag = null; snd.up({ rpm: 0, thr: 0, v: 0 }, true, false); atlas ||= new MapView({ dom: D.meta.dom, roads, land: paintLand(D) }, { close: closeAtlas, go: goPin }); atlas.show(from === 'drive' ? car : null); }
+function closeAtlas() { atlas.hide(); mode = from; last = 0; if (mode === 'drive') canvas.focus(); else $('#pickmap').focus(); }
+function goPin(p) { const was = from; closeAtlas(); if (was !== 'drive') return start(true, p); placePin(p); Object.assign(st, { cross: null, cruise: 0, ci: 0, sig: 0, road: null }); prevSig = null; traffic.cars.forEach((c) => c.dead = true); toast((p.e.name || '고른 길') + '에서 달려요'); }
+$('#pickmap').onclick = openAtlas;
 function toRoad() { if (X.on) return X.back(); const y = car.y; let best = null, bd = 1e9; const o = {}; for (const e of roads.edges) { if (e.cls > 5) continue; for (let s = 4; s < e.len; s += 10) { roads.at(e, s, o); const d = Math.hypot(o.x - car.x, o.z - car.z) + Math.abs(o.y - y) * 6 + e.cls; if (d < bd) { bd = d; best = { e, s, dir: e.dir || (o.dx * Math.sin(car.th) - o.dz * Math.cos(car.th) >= 0 ? 1 : -1) }; } } } const e = best.e; roads.at(e, best.s, o); const dx = o.dx * best.dir, dz = o.dz * best.dir, l = roads.laneOff(e, e.lanes - 1); car.reset(o.x - dz * l, o.y, o.z + dx * l, Math.atan2(dx, -dz)); toast('가까운 도로로 옮겼어요'); }
 
-function start(fresh) {
-  snd.init(); if (fresh) { X.leave(); Object.assign(st, { pb: false, hh: false, haz: false, wip: false, hb: false, cruise: 0, ci: 0, tt: 0, gq: null }); } if (fresh && S.tab !== 'free') { st.guide = 3; X.enter(); } else if (fresh) { goSpot(); car.engine = false; car.rpm = 0; car.gear = 'P'; car.cond = 100; car.odo = 0; st.score = 100; st.sig = 0; traffic.cars.forEach((c) => c.dead = true); time = 0; st.guide = 0; }
+function start(fresh, pin) {
+  snd.init(); if (fresh) { X.leave(); Object.assign(st, { pb: false, hh: false, haz: false, wip: false, hb: false, cruise: 0, ci: 0, tt: 0, gq: null }); } if (fresh && S.tab !== 'free') { st.guide = 3; X.enter(); } else if (fresh) { pin ? placePin(pin) : goSpot(); car.engine = false; car.rpm = 0; car.gear = 'P'; car.cond = 100; car.odo = 0; st.score = 100; st.sig = 0; traffic.cars.forEach((c) => c.dead = true); time = 0; st.guide = 0; }
   K.stop(); mode = 'drive'; $('#menu').hidden = true; $('#hud').hidden = false; apply(); canvas.focus(); last = 0;
 }
 function menu() { mode = 'menu'; K.down.clear(); st.horn = false; tp.thr = tp.brk = 0; tw.id = drag = null; $('#menu').hidden = false; $('#hud').hidden = true; $('#touch').hidden = true; $('#resume').hidden = X.on && !!X.x.over; X.sync(); }
@@ -97,14 +104,14 @@ const act = {
   left() { st.sig = st.sig === -1 ? 0 : -1; st.turned = 0; }, right() { st.sig = st.sig === 1 ? 0 : 1; st.turned = 0; },
   light() { st.lights = !st.lights; }, haz() { st.haz = !st.haz; }, wiper() { st.wip = !st.wip; }, high() { st.hb = !st.hb; if (st.hb && !st.lights) toast('전조등을 켜야 상향등이 켜져요'); }, belt() { if (X.on) X.x.setBelt(); }, topv() { if (X.on) X.top = !X.top; }, disp() { st.disp = ((st.disp || 0) + 1) % 3; },
   pbrake() { st.pb = !st.pb; snd.tick(st.pb ? 140 : 190, .3, .07); }, cruise() { if (st.cruise) { st.cruise = 0; st.ci = 0; toast('크루즈를 껐어요'); } else if (car.gear === 'D' && car.v * 3.6 >= 30) { st.cruise = Math.round(car.v * 3.6); st.ci = inp.thr; toast(`크루즈 ${st.cruise} km/h`); } else toast('시속 30 km부터 크루즈를 쓸 수 있어요'); },
-  cam() { const v = ['cockpit', 'chase', 'hood']; S.view = v[(v.indexOf(S.view) + 1) % 3]; save(); syncMenu(); apply('view'); }, menu,
+  cam() { const v = ['cockpit', 'chase', 'hood']; S.view = v[(v.indexOf(S.view) + 1) % 3]; save(); syncMenu(); apply('view'); }, menu, atlas: openAtlas,
   mirror() { st.mir = st.mir >= 2 ? -1 : st.mir + 1; cock.mirrors.forEach((m, i) => m.frame.visible = i === st.mir); toast(st.mir < 0 ? '거울 조절 끝' : cock.mirrors[st.mir].n + ' 거울: ' + ['mi', 'mj', 'mk', 'ml'].map((k) => K.name(k)).join(' ') + '로 각도 조절'); },
 };
 const press = { ...Object.fromEntries('PRND'.split('').map((g) => ['g' + g, () => act.gear(g)])), gup: () => shift(1), gdn: () => shift(-1), road: () => toRoad(), hand() { if (st.pb) act.pbrake(); else if (Math.abs(car.v) < .3) act.pbrake(); else st.hh = true; } };
 /** P R N D 순서로 한 칸씩 */
 function shift(d) { const g = 'PRND'['PRND'.indexOf(st.gq ? st.gq.g : car.gear) + d]; if (g) act.gear(g); }
 addEventListener('keydown', (e) => {
-  if (K.listen(e)) return; if (e.metaKey || e.altKey || e.ctrlKey && !K.ctrl) return; if (e.code === 'Escape') { if (mode === 'drive') menu(); else if (mode === 'menu' && !$('#resume').hidden) start(false); return; } if (mode !== 'drive') return;
+  if (K.listen(e)) return; if (mode === 'map') { if (e.metaKey || e.altKey || e.ctrlKey) return; if (e.code === 'Escape' || K.act(e.code, false) === 'atlas') { e.preventDefault(); closeAtlas(); } else atlas.key(e); return; } if (e.metaKey || e.altKey || e.ctrlKey && !K.ctrl) return; if (e.code === 'Escape') { if (mode === 'drive') menu(); else if (mode === 'menu' && !$('#resume').hidden) start(false); return; } if (mode !== 'drive') return;
   if (X.frozen) return; const id = K.act(e.code, st.mir >= 0); if (!id) return; K.down.add(e.code); e.preventDefault(); if (e.repeat) return; (press[id] || act[id])?.();
 });
 addEventListener('keyup', (e) => { K.down.delete(e.code); });
@@ -183,7 +190,7 @@ function camera(dt) {
 const pf = { n: 0, t: 0, fps: 60, slow: 0, good: 0 };
 let acc = 0, uiT = 0, mt = 0;
 function tick(now) {
-  requestAnimationFrame(tick); const raw = last ? (now - last) / 1000 : .016; last = now; const dt = Math.min(raw, .06); r.info.reset();
+  requestAnimationFrame(tick); if (mode === 'map') { last = 0; return; } const raw = last ? (now - last) / 1000 : .016; last = now; const dt = Math.min(raw, .06); r.info.reset();
   U.uTime.value += dt;
   if (mode === 'drive' && X.frozen) time += dt; else if (mode === 'drive') {
     time += dt; input(dt); const n = Math.max(1, Math.ceil(dt / .0125)); let hit = 0; for (let i = 0; i < n; i++) { car.step(dt / n, inp, S.damage); hit = Math.max(hit, car.hit); }
@@ -237,7 +244,7 @@ function touchUi() {
     D = await loadData('busan.bin?v=' + BUILD, (p) => $('#bar').style.width = p * 90 + '%'); roads = new Roads(D); U.uNz.value = noiseTex(); U.uSg.value = signTex(); U.uNm.value = numTex(); W = buildWorld(D, roads, scene); buildStreet(D, roads, scene, W, W.clear); car = new Car(roads); model = new CarModel(scene, S.color); cock = new Cockpit(gauge, $('#map')); traffic = new Traffic(roads, scene); map = new MiniMap(roads, D.meta.dom, $('#map')); X = new ExamMode({ S, st, inp, car, cock, model, snd, r, cam, scene, roads, act, toast, menu, start, save, syncMenu, clear: () => { K.down.clear(); tw.ang = 0; tw.id = null; inp.steer = 0; }, time: () => time, key: (id) => K.name(id) });
     if (document.fonts) await Promise.race([Promise.all([document.fonts.load('78px DSEG', '8'), document.fonts.load('30px DoHyeonS', '부'), document.fonts.load('500 20px PlexKR', '부')]), new Promise((f) => setTimeout(f, 2500))]).catch(() => { });
     W.refont();
-    goSpot(); mode = 'menu'; apply(); $('#bar').style.width = 0; $('#start').disabled = false; X.sync(); window.__g = { X, K, get car() { return car; }, S, st, inp, roads, traffic, r, pf, place, get time() { return time; }, cam, cock, W, scene, act, U, sig: (a, t) => sigState(a, t, {}) };
+    goSpot(); mode = 'menu'; apply(); $('#bar').style.width = 0; $('#start').disabled = $('#pickmap').disabled = false; X.sync(); window.__g = { X, K, get car() { return car; }, S, st, inp, roads, traffic, r, pf, place, get time() { return time; }, cam, cock, W, scene, act, U, sig: (a, t) => sigState(a, t, {}) };
   } catch (e) { console.error(e); $('#err').textContent = '맵을 불러오지 못했어요. 새로고침해 주세요. ' + (e.message || ''); }
 })();
 requestAnimationFrame(tick);

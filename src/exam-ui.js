@@ -15,7 +15,7 @@ export class ExamMode {
   }
   sync() {
     $('#result').hidden = true;
-    const { S, save, syncMenu } = this.g, tab = S.tab, ul = $('#spots2'); $$('#tabs button').forEach((b) => b.setAttribute('aria-pressed', b.dataset.t === tab)); $('#spots').hidden = tab !== 'free'; ul.hidden = tab === 'free';
+    const { S, save, syncMenu } = this.g, tab = S.tab, ul = $('#spots2'); $$('#tabs button').forEach((b) => b.setAttribute('aria-pressed', b.dataset.t === tab)); $('#spots').hidden = $('#pickmap').hidden = tab !== 'free'; ul.hidden = tab === 'free';
     $('#startt').textContent = tab === 'free' ? $('#resume').hidden ? '출발하기' : '새로 출발' : tab === 'exam' && !S.exam ? '시험 시작' : '연습 시작'; if (tab === 'free') return;
     const L = tab === 'exam' ? EX : PARK, key = tab === 'exam' ? 'exam' : 'park'; ul.replaceChildren(); L.forEach((o, i) => { const li = document.createElement('li'), b = document.createElement('button'), s = document.createElement('small'); let d = o.d; if (tab === 'exam' && !i && this.rec.best !== undefined) d += ` · 최고 ${this.rec.best}점${this.rec.pass ? ' 합격' : ''}`; if (tab === 'park') { const r = this.rec['p' + i + (i ? '-' + S.plevel : '')]; if (r) d += ' · ' + '★'.repeat(r); } b.textContent = o.n; s.textContent = d; b.append(s); b.setAttribute('aria-pressed', S[key] === i); b.onclick = () => { S[key] = i; save(); syncMenu(); }; li.append(b); ul.append(li); });
     if (tab === 'park' && S.park) { const li = document.createElement('li'); li.className = 'lvl'; LEVELS.forEach((t, i) => { const b = document.createElement('button'); b.textContent = t; b.setAttribute('aria-pressed', S.plevel === i); b.onclick = () => { S.plevel = i; save(); syncMenu(); }; li.append(b); }); ul.append(li); }
