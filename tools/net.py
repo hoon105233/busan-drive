@@ -191,10 +191,32 @@ def room(i): # 양옆 건물까지 거리
     l=L[i];q=[l.interpolate(f,normalized=True) for f in(.15,.3,.5,.7,.85)];r=[]
     for p_ in q: k=bt.query_nearest(p_,max_distance=30);r.append(BLD[k[0]].distance(p_) if len(k) else 30)
     return sorted(r)[1]
+# 표준노드링크의 차로 수: 지도에 차로 수가 없는 큰길은 나란히 겹치는 링크를 따른다
+import gzip,json
+ITS=json.loads(gzip.open(os.path.join(os.path.dirname(os.path.abspath(__file__)),'its_lanes.json.gz')).read())
+IL=[LineString([P(c) for c in q]) for _,_,q in ITS];it=STRtree(IL)
+def head(l,s):
+    a=l.interpolate(max(s-3,0));b=l.interpolate(min(s+3,l.length));return math.atan2(b.y-a.y,b.x-a.x)
+def itsn(i):
+    e=edges[i];l=L[i];S=np.arange(5,l.length,15) if l.length>10 else [l.length/2];got={1:[],-1:[]}
+    for s in S:
+        q=l.interpolate(s);h=head(l,s);near={}
+        for k in it.query(q.buffer(22)):
+            d=IL[k].distance(q)
+            if d>(14 if e['dir'] else 18): continue
+            c=math.cos(head(IL[k],IL[k].project(q))-h)
+            if abs(c)<.94: continue
+            g=1 if c>0 else -1;sc=d-(6 if ITS[k][1]==e['name'] else 0)
+            if g not in near or sc<near[g][0]: near[g]=(sc,ITS[k][0])
+        for g,v in near.items(): got[g].append(v[1])
+    use=got[1] if e['dir'] else got[1]+got[-1]
+    if len(use)<len(S)*(.6 if e['dir'] else 1.2): return 0
+    n,c=C.Counter(use).most_common(1)[0]
+    return n if c>=.55*len(use) else 0
 for i,e in enumerate(edges):
     o=1 if e['dir'] else 0;c0=e['c0'] if (e['c0'],o) in DEF else e['cls']
     if i in bs:
-        kn=next((v for k,v in KN.items() if k==e['name']),0);n=e['n0'] or best.get(i,(0,0))[1] or kn or DEF[c0,o];src['태그' if e['n0'] else '이어서' if i in best else '이름' if kn else '등급']+=Lm[i]/1000
+        kn=next((v for k,v in KN.items() if k==e['name']),0);si=0 if e['n0'] else itsn(i);n=e['n0'] or si or best.get(i,(0,0))[1] or kn or DEF[c0,o];src['태그' if e['n0'] else '표준' if si else '이어서' if i in best else '이름' if kn else '등급']+=Lm[i]/1000
         n=min(n,6);lw=LWC[c0]
         if not e['n0']: # 추정한 차로 수가 건물 사이에 안 들어가면 줄인다
             r=room(i)
