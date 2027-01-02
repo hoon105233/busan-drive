@@ -178,7 +178,7 @@ function rules(dt) {
 }
 function guide() {
   const t = !$('#touch').hidden, g = $('#guide'); let m = ''; if (st.guide >= 3) { g.textContent = ''; return; }
-  if (!car.engine) m = t ? '시동 버튼을 누르세요' : `${K.name('engine')} 키로 시동을 거세요`; else if (car.gear !== 'D' && car.gear !== 'R') m = t ? '브레이크를 누른 채 D를 누르세요' : `${K.name('dn')} 브레이크를 누른 채 ${K.name('gD')} 키를 눌러 D로 바꾸세요`; else if (car.odo < 6) m = t ? '액셀을 밀어 올리면 출발해요' : `${K.name('up')} 키로 출발하세요`; else st.guide = 3; if (g.textContent !== m) g.textContent = m;
+  if (!car.engine) m = t ? '전원 모양 시동 버튼을 누르세요' : `${K.name('engine')} 키로 시동을 거세요`; else if (car.gear !== 'D' && car.gear !== 'R') m = t ? '브레이크를 누른 채 D를 누르세요' : `${K.name('dn')} 브레이크를 누른 채 ${K.name('gD')} 키를 눌러 D로 바꾸세요`; else if (car.odo < 6) m = t ? '액셀을 밀어 올리면 출발해요' : `${K.name('up')} 키로 출발하세요`; else st.guide = 3; if (g.textContent !== m) g.textContent = m;
 }
 
 const eye = new THREE.Vector3(), tmp = new THREE.Vector3(), chase = { x: 0, y: 0, z: 0, th: 0, on: false };
