@@ -645,7 +645,7 @@ for sid,gs in GD.items():
             LL_=e['L'].length
             en_=min([32]+[b[2]-1 for b in e['bay'] if b[0]==at_b])
             if LL_-off>40 and en_>19: strip(e['pts'],mo if at_b else -mo,.5,k_,*((LL_-off-en_,off+13) if at_b else (off+13,LL_-off-en_)),None)
-        for h in ed if nl_>1 else ed[-1:]:
+        for h in ed: # 좌회전 차로의 양쪽 경계를 모두 그린다
             for q in shapely.get_parts(h.difference(Z)):
                 if q.length>1.5: strip(list(q.coords),0,.15,8,.2,0,None,(),4)
 # 갈림길 색깔 유도선, 노면 글자, 안전지대 빗금

@@ -730,6 +730,7 @@ for ns in cl.values():
     cross=[l for l,a in zip(legs,ax) if a and not l[3]['link']]
     if not(near or(sec and cross and len(full)>=3)): continue
     if not any(ax) or all(ax): continue
+    if len(full)<3 and len(legs)>len(full) and max(l[3]['L'].length for l in legs if l[3]['link'])<150: continue # 우회전 옆길이 갈라지고 합치는 곳에는 신호등을 두지 않는다
     sid=len(sigs); ap=[]
     RSIG=sid%2==0 and sum(l[3]['cls']=='secondary' and not l[3]['link'] for l in legs)>=4 # 큰길끼리 만나는 일부 교차로만 우회전 전용 차로와 우회전 신호등
     for l,a in zip(legs,ax):
@@ -766,6 +767,7 @@ for ns in cl.values():
                     for m in sl_[1]:
                         t_=wr_(m[2]-ang);WZ.append(Polygon([(cx,cz)]+[(cx+75*math.cos(ang+t_*k/4),cz+75*math.sin(ang+t_*k/4)) for k in range(5)]))
             mv=mv or 2
+            slipap=e['link'] and mv==4 # 우회전 옆길: 신호등 없이 양보하며 돈다
             n_=e['n'];bay=0;LL_=e['L'].length
             if mv&1 and mv&6 and not e['dir'] and not e['link'] and e['cls'] in MAIN and LL_-off>62 and e['hi']<.05: bay=1
             nl=n_+bay;ln_=[0]*nl
@@ -782,11 +784,11 @@ for ns in cl.values():
             if mv==1: ln_=[1]*nl
             tl_=e.get('tl') # 지도에 차로별 방향이 적혀 있으면 그대로 따른다
             if tl_ and len(tl_)==nl and all(x&mv for x in tl_): ln_=[x&mv for x in tl_]
-            ap.append((j,at_b,int(a),off,mv,sum(m<<(3*q) for q,m in enumerate(ln_)),bay))
+            if not slipap: ap.append((j,at_b,int(a),off,mv,sum(m<<(3*q) for q,m in enumerate(ln_)),bay))
             if bay: e.setdefault('bay',[]).append([at_b,off])
             e.setdefault('lm',[]).append((at_b,off,ln_,bay))
         e.setdefault('xw',[]).append((at_b,off));XW.append((len(sigs),j,int(at_b),off))
-        if inc: e['sig']=(e['sig'] or [])+[(sid,int(a),off,at_b)]
+        if inc and not(e['link'] and mv==4): e['sig']=(e['sig'] or [])+[(sid,int(a),off,at_b)]
     for n in ns: NC[n]=len(sigs)
     SL.append([(l[0],l[1],l[2]) for l in legs]);sigs.append((cx,cz,ap))
 used=sum(any(math.dist((s[0],s[1]),o.coords[0])<50 for s in sigs) for o in osm if DOM.contains(o))

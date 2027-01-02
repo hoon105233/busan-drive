@@ -324,7 +324,7 @@ function buildSignals(roads, W) {
       if (!a.rs) continue; let rr = e.w / 2 + bay + .8, qx, qz; for (let k = 0; k < 8; k++) { qx = cx - dx * .4 - dz * rr; qz = cz - dz * .4 + dx * rr; if (clear(qx, qz)) break; rr += .9; } st.box(qx, 1.9, qz, .13, 3.8, .13, PO); head(a, qx - dx * .18, 3.1, qz - dz * .18, dx, dz, true, true); signs.push([qx - dx * .24, 3.95, qz - dz * .24, ry, 1]); st.box(qx - dx * .1, 3.95, qz - dz * .1, 1.04, .4, .05, '#dfe3e6', ry);
     }
     // 보행 신호: 횡단보도 양쪽 끝에서 건너편을 본다
-    for (const x of s.xw) { const e = x.e, q = x.b ? e.len - x.off + 4.2 : x.off - 4.2; if (q < 0 || q > e.len) continue; roads.at(e, q, o); const w = e.w / 2 + 1.5 * roads.bayAt(e, q) + .9, px = -o.dz, pz = o.dx, cx = o.x, cz = o.z;
+    for (const x of s.xw) { if (x.e.link) continue; const e = x.e, q = x.b ? e.len - x.off + 4.2 : x.off - 4.2; if (q < 0 || q > e.len) continue; roads.at(e, q, o); const w = e.w / 2 + 1.5 * roads.bayAt(e, q) + .9, px = -o.dz, pz = o.dx, cx = o.x, cz = o.z;
       for (const sd of [-1, 1]) { const hx = cx + px * w * sd, hz = cz + pz * w * sd; if (!clear(hx, hz)) continue; const dx = px * sd, dz = pz * sd, ry = Math.atan2(-dx, -dz); st.box(hx, 1.5, hz, .1, 3, .1, PO); st.box(hx, 2.75, hz, .34, .7, .18, BK, ry); const ids = [L.length, L.length + 1]; for (const k of [0, 1]) L.push([hx - dx * .1, 2.91 - k * .32, hz - dz * .1, ry, .11]); walk.push({ s, x, ids, st: -1 }); } }
   };
   const col = (g) => { g.setAttribute('color', new THREE.Float32BufferAttribute(new Array(g.attributes.position.count * 3).fill(1), 3)); return g; }, m = new THREE.Matrix4(), c = new THREE.Color(), v = new THREE.Vector3();

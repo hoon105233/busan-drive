@@ -99,6 +99,7 @@ export class Roads {
       a.rs = false; if (a.lanes[a.lanes.length - 1] !== 4 || !(a.mv & 2) || !a.rt[4]) continue; const x = s.xw.find((q) => q.e === a.rt[4].e); if (!x) continue;
       P.forEach((p, i) => { if (!x.on[i] && !s.ap.some((b) => b !== a && (this.turn(b, x.ang) === 2 && p.S.has(b) || this.turn(b, x.ang) === 1 && (p.L.has(b) || b.perm && p.S.has(b))))) p.R.add(a); });
       a.rs = P.some((p) => p.R.has(a));
+      a.rs = false; // 우회전 전용 차로의 우회전 신호등은 어색하다는 의견으로 두지 않는다
     }
   }
   /** 차로가 줄거나 느는 곳에서 바깥쪽이 좁아진 폭: 일방통행은 오른쪽만, 양방향은 양쪽에 반씩 */
