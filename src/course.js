@@ -7,7 +7,8 @@ import { carBody } from './car.js';
 export const CX = [-75, 0, 75], CZ = [-32, 0, 32], HW = 3.85, LANE = 1.75, FR = 6, EDGE = .35, TR = FR + EDGE + LANE; // 차로 폭 3.5 m (별표 23: 3~3.5 m)
 export const START = -58, FINISH = 50, STOP = 12.6, ACC = [-62, -22];
 export const BX = -38; // 직각주차 통로 중심
-export const BAY = { x0: BX - 1.75, x1: BX + 1.75, gx: BX + 6.75, g0: -11.65, g1: -8.65, top: -16.45, line: BX + 5.75 };
+// 법정 크기(통로 3.5 m, 차고 3.0 m)는 화면으로 보기에 좁아서 통로 4.2 m, 차고 3.7 m로 넓혔다
+export const BAY = { x0: BX - 2.1, x1: BX + 2.1, gx: BX + 7.1, g0: -12.35, g1: -8.65, top: -17.15, line: BX + 6.1 };
 export const LOT = { x0: 104, x1: 166, z0: -14, z1: 23 };
 const mix = (a, b, t) => a + (b - a) * t, C = (h) => new THREE.Color(h);
 
@@ -39,7 +40,7 @@ export function sd(P, x, z) {
 export const ISL = []; // 섬(도로로 둘러싸인 잔디). full: 주차 코스를 파내기 전 모양
 for (let i = 0; i < 2; i++) for (let j = 0; j < 2; j++) {
   const x0 = CX[i] + HW, x1 = CX[i + 1] - HW, z0 = CZ[j] + HW, z1 = CZ[j + 1] - HW, full = rr(x0, z0, x1, z1, FR), b = BAY, g = .55;
-  const poly = i || j ? full : fillet([[x0, z0, FR], [x1, z0, FR], [x1, z1, FR], [b.x1 + 1.2, z1, .6], [b.x1 + 1.2, b.g1 + g, .3], [b.gx + g, b.g1 + g, .3], [b.gx + g, b.g0 - g, .3], [b.x1 + g, b.g0 - g, .3], [b.x1 + g, b.top - g, .3], [b.x0 - g, b.top - g, .3], [b.x0 - g, z1 - 2, .5], [b.x0 - 1.2, z1, .6], [x0, z1, FR]]);
+  const poly = i || j ? full : fillet([[x0, z0, FR], [x1, z0, FR], [x1, z1, FR], [b.x1 + 1.2, z1, .6], [b.x1 + 1.2, b.g1 + g, .3], [b.gx + g, b.g1 + g, .3], [b.gx + g, b.g0 - g, .3], [b.x1 + g, b.g0 - g, .3], [b.x1 + g, b.top - g, .3], [b.x0 - g, b.top - g, .3], [b.x0 - g, z1 - 2, 0], [b.x0 - 1.2, z1, 0], [x0, z1, FR]]);
   ISL.push({ full, poly });
 }
 export const OUT = rr(CX[0] - HW, CZ[0] - HW, CX[2] + HW, CZ[2] + HW, FR + 2 * HW);
