@@ -648,6 +648,56 @@ for sid,gs in GD.items():
         for h in ed: # 좌회전 차로의 양쪽 경계를 모두 그린다
             for q in shapely.get_parts(h.difference(Z)):
                 if q.length>1.5: strip(list(q.coords),0,.15,8,.2,0,None,(),4)
+# 직진 유도선: 건너편 차로가 옆으로 어긋나거나 꺾이거나 교차로가 넓어 헷갈리는 곳에만, 직진 차로 경계를 점선으로 잇는다
+nt_=0
+for sid,(cx,cz,ap) in enumerate(sigs):
+    Z=None;cand=[]
+    for j,at_b,ph,off,mv,lm_,bay in ap:
+        e=edges[j]
+        if not mv&2 or e['link'] or e['hi']>.06: continue
+        m_=[(lm_>>(3*q))&7 for q in range(e['n']+bay)];th=[q for q,m in enumerate(m_) if m&2]
+        if not th: continue
+        d_=e['L'].length-off if at_b else off;a=e['L'].interpolate(d_).coords[0];b=e["L"].interpolate(d_+(-3 if at_b else 3)).coords[0];l=math.dist(a,b)
+        if l<.5: continue
+        dx,dz=(a[0]-b[0])/l,(a[1]-b[1])/l;v0=BH*bayv(e,d_)
+        best=None
+        for k,kb,an in SL[sid]:
+            f=edges[k]
+            if (k==j and kb==at_b) or(f['dir'] and kb) or f['link'] or f['hi']>.06: continue
+            t=(an-math.atan2(dz,dx)+3*math.pi)%(2*math.pi)-math.pi
+            if abs(t)>.6 or (best and abs(t)>=best[0]): continue
+            fo=next((o2 for b2,o2 in f.get('xw',[]) if b2==kb),8);fo=min(fo,f['L'].length*.8);q_=f['L'].length-fo if kb else fo;c=f['L'].interpolate(q_).coords[0];c2=f['L'].interpolate(q_+(-3 if kb else 3)).coords[0];l=math.dist(c,c2)
+            if l<.5: continue
+            best=(abs(t),c,((c2[0]-c[0])/l,(c2[1]-c[1])/l),f,q_)
+        if not best: continue
+        _,c,u,f,q_=best;cnt=min(len(th),f['n'])
+        def ein(k): return ([-1.3,.2+BH]+[.2+BH+q*e['lw'] for q in range(1,9)])[k] if bay else(-e['w']/2+.4+k*e['lw'] if e['dir'] else .2+v0+k*e['lw'])
+        eo=lambda k:-f['w']/2+.4+k*f['lw'] if f['dir'] else .2+BH*bayv(f,q_)+k*f['lw']
+        P0=lambda o:(a[0]-dz*o,a[1]+dx*o);P1=lambda o:(c[0]-u[1]*o,c[1]+u[0]*o)
+        def lat(o1,o2): p,q=P0(o1),P1(o2);return (q[0]-p[0])*-dz+(q[1]-p[1])*dx
+        mid_=(ein(th[0])+ein(th[0]+cnt))/2;s0=min(range(f['n']-cnt+1),key=lambda s:abs(lat(mid_,(eo(s)+eo(s+cnt))/2)))
+        shift=abs(lat(mid_,(eo(s0)+eo(s0+cnt))/2));bend=math.acos(max(-1,min(1,dx*u[0]+dz*u[1])));far=math.dist(a,c)
+        if not(shift>1.8 or (bend>.21 and far>20) or (far>60 and cnt>1)) or shift>12 or far<14 or far>110: continue
+        if Z is None:
+            Z=[]
+            for j2,b1,an in SL[sid]:
+                g_=edges[j2]
+                for b2,o2 in g_.get('xw',[]):
+                    if b2!=b1: continue
+                    a_,b_=(g_['L'].length-o2-.3,g_['L'].length-max(.5,o2-6.7)) if b1 else (max(.5,o2-6.7),o2+.3);Z.append(shapely.ops.substring(g_['L'],max(0,a_),b_).buffer(g_['w']/2+BH,cap_style='flat'))
+            Z=unary_union(Z)
+        ls=[]
+        for i_ in (range(1,cnt) if cnt>1 else range(2)):
+            h=LineString(gpath(P0(ein(th[0]+i_)),(dx,dz),P1(eo(s0+i_)),u))
+            parts=[q for q in shapely.get_parts(h.difference(Z)) if q.length>1.5]
+            if sum(q.length for q in parts)>=8 and len(parts)==1: ls.append(parts[0])
+        if ls: cand.append((shift+bend*8+far/40,ls))
+    got=[] # 서로 가로지르는 방향은 더 헷갈리는 쪽 하나만 긋는다
+    for _,ls in sorted(cand,key=lambda t:-t[0]):
+        if any(x.crosses(y) for x in ls for y in got): continue
+        got+=ls;nt_+=1
+        for q in ls: strip(list(q.coords),0,.15,8,.2,0,None,(),4)
+log('straight guides',nt_)
 # 갈림길 색깔 유도선, 노면 글자, 안전지대 빗금
 for m,j,rt in N_['GUIDE']:
     if m not in lid or j not in lid: continue
