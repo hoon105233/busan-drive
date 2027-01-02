@@ -4,10 +4,10 @@ import { carBody } from './car.js';
 
 /* 운전면허 기능시험장과 주차장. 치수는 도로교통법 시행규칙 별표 23을 따른다 (m)
    x 동쪽, z 남쪽. 도로 중심선: 세로 x = -75, 0, 75 / 가로 z = -32, 0, 32 */
-export const CX = [-75, 0, 75], CZ = [-32, 0, 32], HW = 3.6, LANE = 1.625, FR = 6, EDGE = .35, TR = 7.975;
+export const CX = [-75, 0, 75], CZ = [-32, 0, 32], HW = 3.85, LANE = 1.75, FR = 6, EDGE = .35, TR = FR + EDGE + LANE; // 차로 폭 3.5 m (별표 23: 3~3.5 m)
 export const START = -58, FINISH = 50, STOP = 12.6, ACC = [-62, -22];
 export const BX = -38; // 직각주차 통로 중심
-export const BAY = { x0: BX - 1.75, x1: BX + 1.75, gx: BX + 6.75, g0: -11.4, g1: -8.4, top: -16.2, line: BX + 5.75 };
+export const BAY = { x0: BX - 1.75, x1: BX + 1.75, gx: BX + 6.75, g0: -11.65, g1: -8.65, top: -16.45, line: BX + 5.75 };
 export const LOT = { x0: 104, x1: 166, z0: -14, z1: 23 };
 const mix = (a, b, t) => a + (b - a) * t, C = (h) => new THREE.Color(h);
 
@@ -49,7 +49,7 @@ export const BAYP = (() => { const b = BAY, z = -HW + EDGE; return fillet([[b.x0
 
 /** 중앙선 조각들 */
 export const MID = (() => {
-  const L = [], g = 9.8;
+  const L = [], g = FR + HW + .2;
   for (const z of CZ) for (let i = 0; i < 2; i++) { const cross = z === 0; L.push([CX[i] + (i && cross ? STOP : g), z, CX[i + 1] - (!i && cross ? STOP : g), z]); }
   for (const x of CX) for (let j = 0; j < 2; j++) { const c = x === 0; L.push([x, CZ[j] + (j && c ? STOP : g), x, CZ[j + 1] - (!j && c ? STOP : g)]); }
   const R = FR + HW; for (const [i, j] of [[0, 0], [2, 0], [0, 2], [2, 2]]) { const sx = i ? -1 : 1, sz = j ? -1 : 1, cx = CX[i] + sx * R, cz = CZ[j] + sz * R; let p = null; for (let k = 0; k <= 8; k++) { const a = Math.PI / 2 * k / 8, q = [cx - sx * Math.cos(a) * R, cz - sz * Math.sin(a) * R]; if (p) L.push([...p, ...q]); p = q; } }
@@ -166,7 +166,7 @@ export class Course {
     const R0 = 32 + .07, R1 = 32 + HW - EDGE - .06; p.rect(START - .25, R0, START + .25, R1, WHT).rect(FINISH - .25, R0, FINISH + .25, R1, WHT).rect(HILL.x0 + .85, R0, HILL.x0 + 1.15, R1, WHT).rect(HILL.crest - 1.15, R0, HILL.crest - .85, R1, WHT);
     for (const x of ACC) p.rect(x - .15, -32 + .07, x + .15, -32 + HW - EDGE - .06, YEL);
     // 십자 교차로: 정지선과 횡단보도
-    for (let k = 0; k < 4; k++) { const a = k * Math.PI / 2, c = Math.round(Math.cos(a)), s = Math.round(Math.sin(a)), q = (u0, v0, u1, v1) => { const f = (u, v) => [u * c - v * s, u * s + v * c], A = f(u0, v0), B = f(u1, v1); p.rect(Math.min(A[0], B[0]), Math.min(A[1], B[1]), Math.max(A[0], B[0]), Math.max(A[1], B[1]), WHT); }; q(STOP, -HW + EDGE + .06, STOP + .3, -.07); for (let v = -3; v < 3; v += .9) q(8.6, v + .1, 10.6, v + .55); }
+    for (let k = 0; k < 4; k++) { const a = k * Math.PI / 2, c = Math.round(Math.cos(a)), s = Math.round(Math.sin(a)), q = (u0, v0, u1, v1) => { const f = (u, v) => [u * c - v * s, u * s + v * c], A = f(u0, v0), B = f(u1, v1); p.rect(Math.min(A[0], B[0]), Math.min(A[1], B[1]), Math.max(A[0], B[0]), Math.max(A[1], B[1]), WHT); }; q(STOP, -HW + EDGE + .06, STOP + .3, -.07); for (let v = -3.4; v < 3.2; v += .95) q(8.6, v + .1, 10.6, v + .55); }
     // 마트 진입 안내선
     p.rect(LOT.x0 + 4, -.05, LOT.x1 - 4, .05, '#8a8d92'); S.add(p.mesh(pm, -5));
   }
@@ -179,7 +179,7 @@ export class Course {
       slow: disc((g) => { g.fillStyle = '#d92b20'; g.beginPath(); g.moveTo(-60, -50); g.lineTo(60, -50); g.lineTo(0, 56); g.fill(); g.fillStyle = '#fff'; g.beginPath(); g.moveTo(-42, -40); g.lineTo(42, -40); g.lineTo(0, 34); g.fill(); g.fillStyle = '#15181c'; g.font = '700 25px PlexKR, sans-serif'; g.fillText('천천히', 0, -22); }),
       up: disc((g) => { g.fillStyle = '#d92b20'; g.beginPath(); g.moveTo(-60, 52); g.lineTo(60, 52); g.lineTo(0, -56); g.fill(); g.fillStyle = '#f7d038'; g.beginPath(); g.moveTo(-43, 42); g.lineTo(43, 42); g.lineTo(0, -34); g.fill(); g.fillStyle = '#15181c'; g.beginPath(); g.moveTo(-28, 36); g.lineTo(28, 36); g.lineTo(28, 12); g.fill(); }),
       park: disc((g) => { g.fillStyle = '#1c57b5'; g.fillRect(-58, -58, 116, 116); num(g, 'P', '#fff', 92); }), arr: ['l', 'r', 's'].reduce((q, k) => (q[k] = A.cell(100, 200, (g) => { g.translate(50, 100); if (k === 'r') g.scale(-1, 1); g.fillStyle = g.strokeStyle = '#fff'; g.lineWidth = 15; g.beginPath(); if (k === 's') { g.moveTo(0, 95); g.lineTo(0, -40); g.stroke(); g.beginPath(); g.moveTo(-27, -30); g.lineTo(27, -30); g.lineTo(0, -96); g.fill(); } else { g.moveTo(14, 95); g.lineTo(14, -25); g.lineTo(-14, -25); g.stroke(); g.beginPath(); g.moveTo(-10, -62); g.lineTo(-10, 12); g.lineTo(-48, -25); g.fill(); } }), q), {}) };
-    A.floor(T.start, START + 2.2, 33.62, 2.2, 1.9, E); A.floor(T.end, FINISH - 2.6, 33.62, 2.2, 1.9, E); A.floor(T.stop, HILL.x0 + 3.6, 33.62, 2, 1.8, E); A.floor(T.accT, ACC[0] + 5, -32 + LANE, 2.2, 2.2, E); A.floor(T.s20, FINISH - 24, 33.62, 1.5, 2.6, E);
+    A.floor(T.start, START + 2.2, 32 + LANE, 2.2, 1.9, E); A.floor(T.end, FINISH - 2.6, 32 + LANE, 2.2, 1.9, E); A.floor(T.stop, HILL.x0 + 3.6, 32 + LANE, 2, 1.8, E); A.floor(T.accT, ACC[0] + 5, -32 + LANE, 2.2, 2.2, E); A.floor(T.s20, FINISH - 24, 32 + LANE, 1.5, 2.6, E);
     A.floor(T.arr.l, LANE, 16.8, 1.1, 3.4, N); A.floor(T.arr.s, -LANE, -16.8, 1.1, 3.4, So); A.floor(T.arr.s, 17, LANE * -1, 1.1, 3.4, Wt); A.floor(T.arr.r, 22, LANE * -1, 1.1, 3.4, Wt); A.floor(T.arr.s, -17, LANE, 1.1, 3.4, E); A.floor(T.arr.r, BX + 7, -LANE, 1.1, 3.4, Wt);
     const pole = (x, z, h) => o.box(x, h / 2 + .05, z, .07, h, .07, '#8d9297'), sg = (r, x, z, th, h = 2.1, s = .62) => { pole(x, z, h + .25); A.sign(r, x - Math.sin(th) * .06, h, z + Math.cos(th) * .06, s, s, th); };
     const rs = HW + .7; sg(T.s20, START - 5, 32 + rs, E); sg(T.up, HILL.x0 - 3, 32 + rs, E); sg(T.park, BX + 4.4, -rs, Wt); sg(T.m20, ACC[0] - 1.5, -32 + rs, E); sg(T.s20, ACC[1] - 8, -32 + rs, E); sg(T.slow, FINISH - 7, 32 + rs, E);

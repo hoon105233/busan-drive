@@ -96,7 +96,7 @@ export class Exam {
   back() { const { car } = this; if (!this.route) { this.setPark(); return; } if (this.test || this.ph !== 'run') return; const i = Math.max(4, Math.round(this.s * 2) - 6), p = ROUTE.P[i], q = ROUTE.P[Math.min(i + 1, ROUTE.P.length - 1)]; this.put(p[0], p[1], Math.atan2(q[0] - p[0], -(q[1] - p[1]))); this.bay.in = false; this.s = i / 2; this.hill.max = -1e9; }
   /** 차로 준수와 연석 */
   lines() {
-    let touch = false, bay = false, curb = false; const inX = (x, z) => Math.abs(x - BX) < 3.4 && z < -2.4 && z > -8 || x > BAY.x0 - 1.4 && x < BAY.gx + 1.4 && z <= -5 && z > BAY.top - 1.4;
+    let touch = false, bay = false, curb = false; const inX = (x, z) => Math.abs(x - BX) < 3.4 && z < -2.4 && z > -8.25 || x > BAY.x0 - 1.4 && x < BAY.gx + 1.4 && z <= -5 && z > BAY.top - 1.4;
     for (const [x, z] of this.wh) {
       if (this.c.roads.curb(x, z) < .03) curb = true; if (inX(x, z)) { if (z < -HW + .1 && sd(BAYP, x, z) > -.1) bay = true; continue; }
       let d = -sd(OUT, x, z); for (const i of ISL) d = Math.min(d, sd(i.full, x, z)); if (d < EDGE + .13) touch = true; else for (const m of MID) if (segD(x, z, m) < .14) { touch = true; break; }
@@ -125,14 +125,14 @@ export class Exam {
   bayStep(dt) {
     const b = this.bay, { car } = this; if (this.kind !== 'park' && this.k0 !== 2 && !b.in) return;
     if (!b.in && !b.done && car.x < BX + 26 && car.x > BX - 4 && car.z > -5) { this.title = '직각주차 코스'; this.guide = '오른쪽 노란 선 안으로 들어가세요'; if (this.once('bs', true)) this.say('직각주차 구간입니다.'); }
-    if (!b.in && !b.done && !b.n && car.z < -4.6 && Math.abs(car.x - BX) < 4) { b.in = true; b.n = 1; b.t = 0; b.over = 0; }
+    if (!b.in && !b.done && !b.n && car.z < -4.85 && Math.abs(car.x - BX) < 4) { b.in = true; b.n = 1; b.t = 0; b.over = 0; }
     if (b.in) {
       this.title = '직각주차 코스'; b.t += dt; const ing = this.rearZ > BAY.g0 && this.rearZ < BAY.g1 && Math.abs(wrap(car.th + E)) < .5;
       if (!b.touch && ing && this.rearX > BAY.line - .16) { b.touch = true; this.k.tone('ok'); this.say('확인되었습니다.'); }
       if (b.touch && !b.hand && this.handT > .4) { b.hand = true; this.k.tone('ok'); }
-      this.guide = (!b.touch ? ing || car.x > BX + 1.2 ? '흰 확인선에 뒷바퀴가 닿을 때까지 후진하세요' : car.z < -8.5 ? '핸들을 돌려 오른쪽 차고로 후진하세요' : '차고를 지나 앞으로 가세요' : !b.hand ? (this.touch ? '멈추고 동그라미 P 모양 사이드 버튼을 누르세요' : `멈추고 ${this.n('hand')} 키로 주차브레이크를 거세요`) : this.inp.hand ? this.touch ? '동그라미 P 모양 사이드 버튼을 다시 눌러 푸세요' : `${this.n('hand')} 키를 다시 눌러 주차브레이크를 푸세요` : '왼쪽으로 나가 도로에서 우회전하세요') + `  ${clock(b.t)}`;
+      this.guide = (!b.touch ? ing || car.x > BX + 1.2 ? '흰 확인선에 뒷바퀴가 닿을 때까지 후진하세요' : car.z < -8.75 ? '핸들을 돌려 오른쪽 차고로 후진하세요' : '차고를 지나 앞으로 가세요' : !b.hand ? (this.touch ? '멈추고 동그라미 P 모양 사이드 버튼을 누르세요' : `멈추고 ${this.n('hand')} 키로 주차브레이크를 거세요`) : this.inp.hand ? this.touch ? '동그라미 P 모양 사이드 버튼을 다시 눌러 푸세요' : `${this.n('hand')} 키를 다시 눌러 주차브레이크를 푸세요` : '왼쪽으로 나가 도로에서 우회전하세요') + `  ${clock(b.t)}`;
       if (b.t > 120 + b.over) { b.over += 120; if (this.kind === 'park') this.k.toast('시험이라면 시간 초과 -10점', true); else this.minus(10, '직각주차 120초 초과'); }
-      if (car.z > -3.6) { b.in = false; b.done = true; if (!b.touch) this.fail('확인선에 닿지 않고 나옴'); else if (!b.hand) { if (this.kind === 'park') this.hits++; else this.minus(10, '주차브레이크 안 걸음'); } if (!this.over && this.kind !== 'park') { this.k.toast(`직각주차 ${clock(b.t)}`); let i = 0; ROUTE.P.forEach((p, j) => { if (p[2] === 2 && Math.abs(p[0] - car.x) < .3) i = j; }); if (i) this.s = i / 2; } }
+      if (car.z > -HW) { b.in = false; b.done = true; if (!b.touch) this.fail('확인선에 닿지 않고 나옴'); else if (!b.hand) { if (this.kind === 'park') this.hits++; else this.minus(10, '주차브레이크 안 걸음'); } if (!this.over && this.kind !== 'park') { this.k.toast(`직각주차 ${clock(b.t)}`); let i = 0; ROUTE.P.forEach((p, j) => { if (p[2] === 2 && Math.abs(p[0] - car.x) < .3) i = j; }); if (i) this.s = i / 2; } }
     } else if (!b.done && this.kind !== 'park' && car.x < BX - 8) { b.done = true; this.fail('직각주차를 하지 않음'); }
   }
   accel() {
