@@ -111,7 +111,7 @@ this.o = {}; this.c = new THREE.Color(); this.e = new THREE.Euler(0, 0, 0, 'YXZ'
   /** 다가오는 차가 있는가 (양보 판단) */
   coming(c, x, z, all, dist, cross) { for (const k of all) { if (k === c || k.dead || Math.abs(k.y - c.y) > 3 || k.v < 1) continue; const dx = x - k.x, dz = z - k.z, d = Math.hypot(dx, dz); if (d > dist + k.v * 2.2 || d < 3) continue; if ((dx * k.hx + dz * k.hz) / d < .8) continue; const h = k.hx * c.hx + k.hz * c.hz; if (cross ? h > .8 : h > -.6) continue; if (h > .8) continue; return true; } return false; }
   update(dt, t, P) {
-    const m = this.m, hx = Math.sin(P.th), hz = -Math.cos(P.th), me = this.me ||= { me: true }; me.x = P.x; me.y = P.y; me.z = P.z; me.hx = hx; me.hz = hz; me.v = P.v; const all = this.all ||= []; all.length = 0; all.push(me, ...this.cars); this.tick++; const o = this.o, sg = this.sg;
+    const m = this.m, hx = Math.sin(P.th), hz = -Math.cos(P.th), me = this.me ||= { me: true }; me.x = P.x; me.y = P.y; me.z = P.z; me.hx = hx; me.hz = hz; me.v = P.v; me.K = P.K; const all = this.all ||= []; all.length = 0; all.push(me, ...this.cars); this.tick++; const o = this.o, sg = this.sg;
     for (const c of this.cars) {
       if (c.dead) { if (Math.random() < dt * 3 || t < 1) this.spawn(c, P.x, P.z, t > 1.5, hx, hz); if (c.dead) continue; }
       const D2 = (c.x - P.x) ** 2 + (c.z - P.z) ** 2; if ((this.tick + c.i) % (D2 > 32400 ? 6 : 3) === 0 || c.gap === 99 && c.vc === 99) this.look(c, all);
@@ -159,7 +159,7 @@ this.o = {}; this.c = new THREE.Color(); this.e = new THREE.Euler(0, 0, 0, 'YXZ'
   collide(P, solid = []) {
     const hx = Math.sin(P.th), hz = -Math.cos(P.th);
     for (const L of [this.cars, solid]) for (const c of L) { if (c.dead || Math.abs(c.x - P.x) > 10 || Math.abs(c.z - P.z) > 10 || Math.abs(c.y - P.y) > 2) continue; const e = c.K.len / 2 - .95, n = Math.max(1, Math.round(e / 1.2));
-      for (const a of [-1.35, 0, 1.35]) for (let k = -n; k <= n; k++) { const b = e * k / n, dx = P.x + hx * a - c.x - c.hx * b, dz = P.z + hz * a - c.z - c.hz * b, d = Math.hypot(dx, dz), R = c.t === 4 ? 2.1 : c.thin ? 1.02 : 1.82; if (d < R && d > 0) return { nx: dx / d, nz: dz / d, pen: R - d, ov: c.v * (c.hx * dx + c.hz * dz) / d, arm: a, c }; } }
+      for (const a of P.pts || [-1.35, 0, 1.35]) for (let k = -n; k <= n; k++) { const b = e * k / n, dx = P.x + hx * a - c.x - c.hx * b, dz = P.z + hz * a - c.z - c.hz * b, d = Math.hypot(dx, dz), R = (c.t === 4 ? 2.1 : c.thin ? 1.02 : 1.82) + (P.fat || 0); if (d < R && d > 0) return { nx: dx / d, nz: dz / d, pen: R - d, ov: c.v * (c.hx * dx + c.hz * dz) / d, arm: a, c }; } }
     return null;
   }
 }

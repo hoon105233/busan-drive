@@ -63,6 +63,7 @@ export class MapView {
     const a = Math.floor((this.x - w / 2 / k) / CELL) - 1, b = Math.floor((this.x + w / 2 / k) / CELL) + 1, c = Math.floor((this.z - h / 2 / k) / CELL) - 1, d = Math.floor((this.z + h / 2 / k) / CELL) + 1, V = [...this.cells.values()].filter((q) => q.i >= a && q.i <= b && q.j >= c && q.j <= d);
     g.setTransform(r * k, 0, 0, r * k, r * (w / 2 - this.x * k), r * (h / 2 - this.z * k)); g.lineCap = g.lineJoin = 'round';
     for (let t = 3; t >= 0; t--) { if (!this.seen(t)) continue; const [s, mw, rw] = STY[t], lw = Math.max(rw * .8, mw * clamp(k / .25, .3, 1) / k); for (const pass of k > .12 && t < 3 ? [0, 1] : [1]) { g.strokeStyle = pass ? s : '#101842'; g.lineWidth = pass ? lw : lw + 2.4 / k; for (const q of V) if (q.p[t]) g.stroke(q.p[t]); } }
+    if (this.route) { g.strokeStyle = '#3dff9a'; g.lineWidth = 5 / k; g.stroke(this.route); }
     g.setTransform(r, 0, 0, r, 0, 0); g.textAlign = 'center'; g.textBaseline = 'middle'; g.lineJoin = 'round'; const used = [];
     const text = (t, x, y, f, z, col) => { g.font = f; const W = g.measureText(t).width / 2 + 5, H = z / 2 + 4; if (x + W < 0 || x - W > w || y < -H || y > h + H || used.some((u) => Math.abs(u[0] - x) < u[2] + W && Math.abs(u[1] - y) < u[3] + H)) return false; used.push([x, y, W, H]); g.lineWidth = 4; g.strokeStyle = 'rgba(10,15,42,.88)'; g.strokeText(t, x, y); g.fillStyle = col; g.fillText(t, x, y); return true; };
     if (this.car) used.push([X(this.car.x), Y(this.car.z), 14, 14]);
